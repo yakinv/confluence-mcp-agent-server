@@ -14,7 +14,7 @@ public class ConfluenceMcpServer {
 
     private static final String DEFAULT_TEMPLATE_PAGE_ID = "917507";
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
         ConfluenceClient confluenceClient = new ConfluenceClient();
 
         StdioServerTransportProvider transportProvider =
@@ -66,7 +66,7 @@ public class ConfluenceMcpServer {
                 .tool(McpSchema.Tool.builder("search_pages", schema)
                         .description("Ищет страницы Confluence по тексту. Возвращает JSON с найденными страницами.")
                         .build())
-                .callHandler((exchange, request) -> {
+                .callHandler((_, request) -> {
                     try {
                         String query = getRequiredString(
                                 request.arguments(), "query");
@@ -98,7 +98,7 @@ public class ConfluenceMcpServer {
                 .tool(McpSchema.Tool.builder("get_page", schema)
                         .description("Читает страницу Confluence по ID, включая body.storage, версию и пространство.")
                         .build())
-                .callHandler((exchange, request) -> {
+                .callHandler((_, request) -> {
                     try {
                         String pageId = getRequiredString(
                                 request.arguments(), "page_id");
@@ -124,7 +124,7 @@ public class ConfluenceMcpServer {
                 .tool(McpSchema.Tool.builder("get_page_template", schema)
                         .description("Читает шаблон для ИИ из Confluence. ID шаблона задаётся переменной CONFLUENCE_TEMPLATE_PAGE_ID; по умолчанию 917507.")
                         .build())
-                .callHandler((exchange, request) -> {
+                .callHandler((_, _) -> {
                     try {
                         String templatePageId = System.getenv(
                                 "CONFLUENCE_TEMPLATE_PAGE_ID");
@@ -157,14 +157,14 @@ public class ConfluenceMcpServer {
         return text;
     }
 
-    private static McpSchema.CallToolResult success(String text) {
+private static McpSchema.CallToolResult success(String text) {
         return McpSchema.CallToolResult.builder()
-                .content(List.of(new McpSchema.TextContent(text)))
+                .content(List.of(McpSchema.TextContent.builder(text).build()))
                 .isError(false)
                 .build();
     }
 
-    private static McpSchema.CallToolResult failure(Exception e) {
+private static McpSchema.CallToolResult failure(Exception e) {
         String message = e.getMessage();
 
         if (message == null || message.isBlank()) {
@@ -173,8 +173,8 @@ public class ConfluenceMcpServer {
 
         return McpSchema.CallToolResult.builder()
                 .content(List.of(
-                        new McpSchema.TextContent(
-                                "Confluence MCP error: " + message)))
+                        McpSchema.TextContent.builder("Confluence MCP error: " + message)
+                                .build()))
                 .isError(true)
                 .build();
     }
