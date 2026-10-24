@@ -13,7 +13,7 @@
     <name>confluence-mcp-server</name>
 
     <properties>
-        <maven.compiler.release>23</maven.compiler.release>
+        <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <mcp.version>2.0.1</mcp.version>
     </properties>
@@ -33,6 +33,14 @@
             <version>${mcp.version}</version>
         </dependency>
 
+        <!-- Unit tests -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.11.4</version>
+            <scope>test</scope>
+        </dependency>
+
         <!-- Logging: STDIO protocol must not be polluted by stdout logs -->
         <dependency>
             <groupId>org.slf4j</groupId>
@@ -43,6 +51,16 @@
 
     <build>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.2</version>
+            </plugin>
             <!-- Fat JAR -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -1,18 +1,18 @@
 package org.example;
 
-public class ConfluenceConnectionTest {
+public class ConfluenceConnectionSmokeTest {
 
     public static void main(String[] args) {
         try {
             ConfluenceClient client = new ConfluenceClient();
 
             System.out.println("=== TEST 1: GET PAGE ===");
-            String pageJson = client.getPage("917507");
-            System.out.println(pageJson);
+            client.getPage("917507");
+            System.out.println("Page request succeeded.");
 
             System.out.println("\n=== TEST 2: SEARCH PAGES ===");
-            String searchJson = client.searchPages("Шаблон для ИИ");
-            System.out.println(searchJson);
+            client.searchPages("Шаблон для ИИ");
+            System.out.println("Search request succeeded.");
 
             System.out.println("\n=== ALL TESTS PASSED ===");
 

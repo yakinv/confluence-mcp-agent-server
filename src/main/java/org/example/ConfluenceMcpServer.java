@@ -66,7 +66,7 @@ public class ConfluenceMcpServer {
                 .tool(McpSchema.Tool.builder("search_pages", schema)
                         .description("Ищет страницы Confluence по тексту. Возвращает JSON с найденными страницами.")
                         .build())
-                .callHandler((_, request) -> {
+                .callHandler((exchange, request) -> {
                     try {
                         String query = getRequiredString(
                                 request.arguments(), "query");
@@ -98,7 +98,7 @@ public class ConfluenceMcpServer {
                 .tool(McpSchema.Tool.builder("get_page", schema)
                         .description("Читает страницу Confluence по ID, включая body.storage, версию и пространство.")
                         .build())
-                .callHandler((_, request) -> {
+                .callHandler((exchange, request) -> {
                     try {
                         String pageId = getRequiredString(
                                 request.arguments(), "page_id");
@@ -124,7 +124,7 @@ public class ConfluenceMcpServer {
                 .tool(McpSchema.Tool.builder("get_page_template", schema)
                         .description("Читает шаблон для ИИ из Confluence. ID шаблона задаётся переменной CONFLUENCE_TEMPLATE_PAGE_ID; по умолчанию 917507.")
                         .build())
-                .callHandler((_, _) -> {
+                .callHandler((exchange, request) -> {
                     try {
                         String templatePageId = System.getenv(
                                 "CONFLUENCE_TEMPLATE_PAGE_ID");
