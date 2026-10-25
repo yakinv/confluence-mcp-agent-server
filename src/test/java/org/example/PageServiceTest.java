@@ -1,0 +1,120 @@
+package org.example;
+
+import com.sun.net.httpserver.HttpServer;
+import org.example.config.ConfluenceConfig;
+import org.example.service.PageService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class PageServiceTest {
+    private HttpServer server;
+    private String baseUrl;
+    private final AtomicInteger postCount = new AtomicInteger();
+    private final AtomicReference<String> lastMethod = new AtomicReference<>();
+    private final AtomicReference<String> lastBody = new AtomicReference<>();
+    private volatile String parentResponse;
+
+    @BeforeEach
+    void startServer() throws IOException {
+        postCount.set(0);
+        parentResponse = """
+                {"id":"123","title":"Parent","space":{"key":"DEV"},"version":{"number":2}}
+                """;
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/rest/api/content", exchange -> {
+            lastMethod.set(exchange.getRequestMethod());
+            if ("GET".equals(exchange.getRequestMethod())) {
+                byte[] bytes = parentResponse.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (var out = exchange.getResponseBody()) { out.write(bytes); }
+                return;
+            }
+            if ("POST".equals(exchange.getRequestMethod())) {
+                postCount.incrementAndGet();
+                lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                byte[] bytes = """
+                        {"id":"456","title":"New page","space":{"key":"DEV"},"version":{"number":1},"_links":{"webui":"/display/DEV/New+page"}}
+                        """.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, bytes.length);
+                try (var out = exchange.getResponseBody()) { out.write(bytes); }
+                return;
+            }
+            exchange.sendResponseHeaders(405, -1);
+            exchange.close();
+        });
+        server.start();
+        baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/confluence";
+        // The mock's API context has no context prefix, so use root base for HTTP calls.
+        baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    @AfterEach
+    void stopServer() {
+        if (server != null) server.stop(0);
+    }
+
+    @Test
+    void createsPageWithStorageBodyAndReturnsNormalizedResult() throws Exception {
+        PageService service = service();
+        var result = service.createPage("New page", "DEV", "<p>Hello</p>", null, false);
+
+        assertTrue(result.created());
+        assertEquals("456", result.id());
+        assertEquals("New page", result.title());
+        assertEquals("DEV", result.spaceKey());
+        assertEquals(1, result.version());
+        assertEquals("http://127.0.0.1:" + server.getAddress().getPort() + "/display/DEV/New+page", result.url());
+        assertEquals(1, postCount.get());
+        assertTrue(lastBody.get().contains("\"representation\":\"storage\""));
+        assertTrue(lastBody.get().contains("<p>Hello</p>"));
+        assertFalse(lastBody.get().contains("ancestors"));
+    }
+
+    @Test
+    void dryRunDoesNotPostAndValidatesParent() throws Exception {
+        var result = service().createPage("Child", "DEV", "<p>Body</p>", "123", true);
+        assertFalse(result.created());
+        assertNull(result.id());
+        assertEquals(0, postCount.get());
+        assertEquals("GET", lastMethod.get());
+    }
+
+    @Test
+    void createsChildPageWithAncestorAndRejectsParentFromOtherSpace() throws Exception {
+        service().createPage("Child", "DEV", "<p>Body</p>", "123", false);
+        assertTrue(lastBody.get().contains("\"ancestors\":[{\"id\":\"123\"}]"));
+
+        postCount.set(0);
+        parentResponse = "{\"id\":\"123\",\"space\":{\"key\":\"OTHER\"}}";
+        assertThrows(IllegalArgumentException.class,
+                () -> service().createPage("Child", "DEV", "<p>Body</p>", "123", false));
+        assertEquals(0, postCount.get());
+    }
+
+    @Test
+    void validatesInputBeforeMakingRequests() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service().createPage(" ", "DEV", "<p>Body</p>", null, false));
+        assertThrows(IllegalArgumentException.class,
+                () -> service().createPage("Title", "DEV", "<p>Body</p>", "../1", false));
+        assertEquals(0, postCount.get());
+    }
+
+    private PageService service() {
+        var config = new ConfluenceConfig(baseUrl, "test-token",
+                Duration.ofSeconds(2), Duration.ofSeconds(2), 10);
+        return new PageService(new ConfluenceClient(config));
+    }
+}

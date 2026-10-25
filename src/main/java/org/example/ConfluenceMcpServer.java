@@ -1,6 +1,8 @@
 package org.example;
 
 import io.modelcontextprotocol.json.McpJsonDefaults;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.example.service.PageService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -32,11 +34,12 @@ public class ConfluenceMcpServer {
         server.addTool(createSearchPagesTool(confluenceClient));
         server.addTool(createGetPageTool(confluenceClient));
         server.addTool(createGetPageTemplateTool(confluenceClient));
+        server.addTool(createCreatePageTool(new PageService(confluenceClient)));
 
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
         System.err.println("Confluence MCP server started.");
-        System.err.println("Registered tools: search_pages, get_page, get_page_template.");
+        System.err.println("Registered tools: search_pages, get_page, get_page_template, create_page.");
 
         // Сервер остаётся активным, пока MCP-клиент держит STDIO открытым.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -141,6 +144,65 @@ public class ConfluenceMcpServer {
                     }
                 })
                 .build();
+    }
+
+    private static McpServerFeatures.SyncToolSpecification createCreatePageTool(
+            PageService pageService) {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "title", Map.of("type", "string", "description", "Заголовок новой страницы Confluence"),
+                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence"),
+                        "content", Map.of("type", "string", "description", "Содержимое в Confluence Storage Format (XHTML), не Markdown"),
+                        "parent_id", Map.of("type", "string", "description", "Необязательный числовой ID родительской страницы"),
+                        "dry_run", Map.of("type", "boolean", "description", "Если true, проверяет аргументы и родителя, но не создаёт страницу")
+                ),
+                "required", List.of("title", "space_key", "content")
+        );
+
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("create_page", schema)
+                        .description("Создаёт страницу Confluence. content должен быть в Confluence Storage Format, а не Markdown. Сначала можно вызвать с dry_run=true для проверки без записи.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        String title = getRequiredString(args, "title");
+                        String spaceKey = getRequiredString(args, "space_key");
+                        String content = getRequiredString(args, "content");
+                        String parentId = getOptionalString(args, "parent_id");
+                        boolean dryRun = getOptionalBoolean(args, "dry_run", false);
+
+                        var result = pageService.createPage(title, spaceKey, content, parentId, dryRun);
+                        return success(mapper.writeValueAsString(result));
+                    } catch (Exception e) {
+                        return failure(e);
+                    }
+                })
+                .build();
+    }
+
+    private static String getOptionalString(Map<String, Object> arguments, String name) {
+        Object value = arguments.get(name);
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String text)) {
+            throw new IllegalArgumentException("Argument '" + name + "' must be a string");
+        }
+        return text.isBlank() ? null : text;
+    }
+
+    private static boolean getOptionalBoolean(Map<String, Object> arguments, String name, boolean defaultValue) {
+        Object value = arguments.get(name);
+        if (value == null) {
+            return defaultValue;
+        }
+        if (!(value instanceof Boolean flag)) {
+            throw new IllegalArgumentException("Argument '" + name + "' must be a boolean");
+        }
+        return flag;
     }
 
     private static String getRequiredString(

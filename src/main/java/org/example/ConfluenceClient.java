@@ -4,6 +4,7 @@ import org.example.config.ConfluenceConfig;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -35,6 +36,38 @@ public class ConfluenceClient {
                 + "/rest/api/content/" + pageId
                 + "?expand=body.storage,version,space,_links");
         return sendRequest("GET", uri, null);
+    }
+
+    /** Creates a Confluence page from a JSON payload in Storage Format. */
+    public String createPage(String jsonPayload) throws IOException, InterruptedException {
+        if (jsonPayload == null || jsonPayload.isBlank()) {
+            throw new IllegalArgumentException("Page payload must not be empty");
+        }
+        URI uri = URI.create(config.baseUrl() + "/rest/api/content");
+        return sendRequest("POST", uri, jsonPayload);
+    }
+
+    /** Converts a Confluence webui link into an absolute URL, preserving configured context paths. */
+    public String absoluteConfluenceUrl(String webui) {
+        if (webui == null || webui.isBlank()) {
+            return null;
+        }
+        URI link = URI.create(webui);
+        if (link.isAbsolute()) {
+            return link.toString();
+        }
+        URI base = URI.create(config.baseUrl());
+        String basePath = base.getPath() == null ? "" : base.getPath().replaceAll("/+$", "");
+        String path = webui.startsWith("/") ? webui : "/" + webui;
+        if (!basePath.isEmpty() && !path.equals(basePath) && !path.startsWith(basePath + "/")) {
+            path = basePath + path;
+        }
+        try {
+            return new URI(base.getScheme(), null, base.getHost(), base.getPort(),
+                    path, link.getQuery(), link.getFragment()).toString();
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Invalid Confluence page link", e);
+        }
     }
 
     public String searchPages(String query) throws IOException, InterruptedException {
