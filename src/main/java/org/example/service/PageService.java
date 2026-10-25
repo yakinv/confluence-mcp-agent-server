@@ -15,39 +15,51 @@ public final class PageService {
     private static final Pattern SPACE_KEY = Pattern.compile("[A-Za-z0-9_-]{1,255}");
     private final ConfluenceClient client;
     private final ObjectMapper mapper;
+    private final String draftsParentId;
 
+    /** Uses the server-controlled parent configured by CONFLUENCE_DRAFTS_PARENT_ID. */
     public PageService(ConfluenceClient client) {
-        this(client, new ObjectMapper());
+        this(client, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), new ObjectMapper());
     }
 
-    PageService(ConfluenceClient client, ObjectMapper mapper) {
+    /** Constructor intended for tests and explicit server-side configuration; never sourced from MCP arguments. */
+    public PageService(ConfluenceClient client, String draftsParentId) {
+        this(client, draftsParentId, new ObjectMapper());
+    }
+
+    PageService(ConfluenceClient client, String draftsParentId, ObjectMapper mapper) {
         this.client = client;
+        this.draftsParentId = draftsParentId == null || draftsParentId.isBlank()
+                ? null : draftsParentId.trim();
         this.mapper = mapper;
     }
 
     /**
-     * Validates the request, optionally checks a parent page, then creates a page unless dryRun is true.
+     * Validates the request and the server-configured drafts parent, then creates a child page unless dryRun is true.
      * Content must already be in Confluence Storage Format (XHTML-like markup).
      */
     public CreatePageResult createPage(
             String title,
             String spaceKey,
             String content,
-            String parentId,
             boolean dryRun) throws IOException, InterruptedException {
-        validate(title, spaceKey, content, parentId);
+        validate(title, spaceKey, content);
+        String parentId = requireDraftsParentId();
 
-        if (parentId != null && !parentId.isBlank()) {
-            JsonNode parent = parseJson(client.getPage(parentId), "parent page");
-            String parentSpaceKey = parent.path("space").path("key").asText("");
-            if (parentSpaceKey.isBlank()) {
-                throw new IllegalArgumentException(
-                        "Could not determine the parent page's space; refusing to create the page");
-            }
-            if (!spaceKey.equals(parentSpaceKey)) {
-                throw new IllegalArgumentException(
-                        "parent_id must refer to a page in the requested space_key");
-            }
+        // The parent is controlled by server configuration, never by MCP request arguments.
+        JsonNode parent = parseJson(client.getPage(parentId), "configured drafts parent page");
+        String configuredParentId = parent.path("id").asText(parentId);
+        if (!parentId.equals(configuredParentId)) {
+            throw new IllegalArgumentException("Configured drafts parent ID does not match the returned page ID");
+        }
+        String parentSpaceKey = parent.path("space").path("key").asText("");
+        if (parentSpaceKey.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Could not determine the configured drafts parent's space; refusing to create the page");
+        }
+        if (!spaceKey.equals(parentSpaceKey)) {
+            throw new IllegalArgumentException(
+                    "space_key must match the space containing CONFLUENCE_DRAFTS_PARENT_ID");
         }
 
         if (dryRun) {
@@ -64,10 +76,8 @@ public final class PageService {
         storage.put("value", content);
         storage.put("representation", "storage");
 
-        if (parentId != null && !parentId.isBlank()) {
-            ArrayNode ancestors = payload.putArray("ancestors");
-            ancestors.addObject().put("id", parentId);
-        }
+        ArrayNode ancestors = payload.putArray("ancestors");
+        ancestors.addObject().put("id", parentId);
 
         String response = client.createPage(mapper.writeValueAsString(payload));
         JsonNode created = parseJson(response, "created page response");
@@ -142,7 +152,19 @@ public final class PageService {
                 returnedSpace, returnedVersion, returnedUrl, "Page updated successfully.");
     }
 
-    private static void validate(String title, String spaceKey, String content, String parentId) {
+    private String requireDraftsParentId() {
+        if (draftsParentId == null) {
+            throw new IllegalStateException(
+                    "Environment variable CONFLUENCE_DRAFTS_PARENT_ID must be set to create draft pages");
+        }
+        if (!draftsParentId.matches("\\d+")) {
+            throw new IllegalStateException(
+                    "CONFLUENCE_DRAFTS_PARENT_ID must contain digits only");
+        }
+        return draftsParentId;
+    }
+
+    private static void validate(String title, String spaceKey, String content) {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("title must be a non-empty string");
         }
@@ -154,9 +176,6 @@ public final class PageService {
         }
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("content must be a non-empty string in Confluence Storage Format");
-        }
-        if (parentId != null && !parentId.isBlank() && !parentId.matches("\\d+")) {
-            throw new IllegalArgumentException("parent_id must contain digits only");
         }
     }
 

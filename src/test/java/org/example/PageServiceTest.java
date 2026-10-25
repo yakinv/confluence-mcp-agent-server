@@ -68,7 +68,7 @@ class PageServiceTest {
     @Test
     void createsPageWithStorageBodyAndReturnsNormalizedResult() throws Exception {
         PageService service = service();
-        var result = service.createPage("New page", "DEV", "<p>Hello</p>", null, false);
+        var result = service.createPage("New page", "DEV", "<p>Hello</p>", false);
 
         assertTrue(result.created());
         assertEquals("456", result.id());
@@ -79,12 +79,12 @@ class PageServiceTest {
         assertEquals(1, postCount.get());
         assertTrue(lastBody.get().contains("\"representation\":\"storage\""));
         assertTrue(lastBody.get().contains("<p>Hello</p>"));
-        assertFalse(lastBody.get().contains("ancestors"));
+        assertTrue(lastBody.get().contains("\"ancestors\":[{\"id\":\"123\"}]"));
     }
 
     @Test
     void dryRunDoesNotPostAndValidatesParent() throws Exception {
-        var result = service().createPage("Child", "DEV", "<p>Body</p>", "123", true);
+        var result = service().createPage("Child", "DEV", "<p>Body</p>", true);
         assertFalse(result.created());
         assertNull(result.id());
         assertEquals(0, postCount.get());
@@ -92,29 +92,41 @@ class PageServiceTest {
     }
 
     @Test
-    void createsChildPageWithAncestorAndRejectsParentFromOtherSpace() throws Exception {
-        service().createPage("Child", "DEV", "<p>Body</p>", "123", false);
+    void createsChildPageUnderConfiguredAncestorAndRejectsDifferentSpace() throws Exception {
+        service().createPage("Child", "DEV", "<p>Body</p>", false);
         assertTrue(lastBody.get().contains("\"ancestors\":[{\"id\":\"123\"}]"));
 
         postCount.set(0);
         parentResponse = "{\"id\":\"123\",\"space\":{\"key\":\"OTHER\"}}";
         assertThrows(IllegalArgumentException.class,
-                () -> service().createPage("Child", "DEV", "<p>Body</p>", "123", false));
+                () -> service().createPage("Child", "DEV", "<p>Body</p>", false));
         assertEquals(0, postCount.get());
     }
 
     @Test
     void validatesInputBeforeMakingRequests() {
         assertThrows(IllegalArgumentException.class,
-                () -> service().createPage(" ", "DEV", "<p>Body</p>", null, false));
-        assertThrows(IllegalArgumentException.class,
-                () -> service().createPage("Title", "DEV", "<p>Body</p>", "../1", false));
+                () -> service().createPage(" ", "DEV", "<p>Body</p>", false));
+        assertThrows(IllegalStateException.class,
+                () -> service("../1").createPage("Title", "DEV", "<p>Body</p>", false));
+        assertEquals(0, postCount.get());
+    }
+
+
+    @Test
+    void refusesToCreateDraftWhenConfiguredParentIsMissing() {
+        assertThrows(IllegalStateException.class,
+                () -> service(null).createPage("Title", "DEV", "<p>Body</p>", false));
         assertEquals(0, postCount.get());
     }
 
     private PageService service() {
+        return service("123");
+    }
+
+    private PageService service(String draftsParentId) {
         var config = new ConfluenceConfig(baseUrl, "test-token",
                 Duration.ofSeconds(2), Duration.ofSeconds(2), 10);
-        return new PageService(new ConfluenceClient(config));
+        return new PageService(new ConfluenceClient(config), draftsParentId);
     }
 }

@@ -90,7 +90,7 @@ public class ConfluenceMcpServer {
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
-                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence; если не указан, берётся из CONFLUENCE_DEFAULT_SPACE_KEY или CONFLUENCE_TEST_SPACE_KEY"),
+                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence, в котором находится CONFLUENCE_DRAFTS_PARENT_ID"),
                         "start", Map.of("type", "integer", "minimum", 0, "description", "Смещение для постраничной выдачи; по умолчанию 0"),
                         "limit", Map.of("type", "integer", "minimum", 1, "maximum", 100, "description", "Количество страниц; по умолчанию 25, максимум 100")
                 ),
@@ -188,17 +188,16 @@ public class ConfluenceMcpServer {
                 "type", "object",
                 "properties", Map.of(
                         "title", Map.of("type", "string", "description", "Заголовок новой страницы Confluence"),
-                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence; если не указан, берётся из CONFLUENCE_DEFAULT_SPACE_KEY или CONFLUENCE_TEST_SPACE_KEY"),
+                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence, в котором находится CONFLUENCE_DRAFTS_PARENT_ID"),
                         "content", Map.of("type", "string", "description", "Содержимое в Confluence Storage Format (XHTML), не Markdown"),
-                        "parent_id", Map.of("type", "string", "description", "Необязательный числовой ID родительской страницы"),
-                        "dry_run", Map.of("type", "boolean", "description", "Если true, проверяет аргументы и родителя, но не создаёт страницу")
+                        "dry_run", Map.of("type", "boolean", "description", "Если true, проверяет аргументы и настроенную корневую страницу черновиков, но не создаёт страницу")
                 ),
                 "required", List.of("title", "space_key", "content")
         );
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("create_page", schema)
-                        .description("Создаёт страницу Confluence. content должен быть в Confluence Storage Format, а не Markdown. Сначала можно вызвать с dry_run=true для проверки без записи.")
+                        .description("Создаёт черновик Confluence под серверной корневой страницей CONFLUENCE_DRAFTS_PARENT_ID. Родитель задаётся только конфигурацией сервера; клиент не может выбрать parent_id. space_key должен совпадать с пространством корневой страницы. content должен быть в Confluence Storage Format, а не Markdown. Для проверки без записи используйте dry_run=true.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
@@ -206,10 +205,13 @@ public class ConfluenceMcpServer {
                         String title = getRequiredString(args, "title");
                         String spaceKey = getRequiredString(args, "space_key");
                         String content = getRequiredString(args, "content");
-                        String parentId = getOptionalString(args, "parent_id");
+                        if (args.containsKey("parent_id")) {
+                            throw new IllegalArgumentException(
+                                    "Argument 'parent_id' is not supported; the drafts parent is controlled by CONFLUENCE_DRAFTS_PARENT_ID");
+                        }
                         boolean dryRun = getOptionalBoolean(args, "dry_run", false);
 
-                        var result = pageService.createPage(title, spaceKey, content, parentId, dryRun);
+                        var result = pageService.createPage(title, spaceKey, content, dryRun);
                         return success(mapper.writeValueAsString(result));
                     } catch (Exception e) {
                         return failure(e);

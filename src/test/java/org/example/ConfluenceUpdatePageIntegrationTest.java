@@ -18,13 +18,13 @@ class ConfluenceUpdatePageIntegrationTest {
     void createsUpdatesAndReadsBackPageWithIncrementedVersion() throws Exception {
         String spaceKey = requiredEnv("CONFLUENCE_TEST_SPACE_KEY");
         ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
-        PageService service = new PageService(client);
+        PageService service = new PageService(client, requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID"));
         String suffix = Long.toString(System.currentTimeMillis());
         String title = "MCP update integration test " + suffix;
         String initialContent = "<p>Initial integration content " + suffix + "</p>";
         String updatedContent = "<p>Updated integration content " + suffix + "</p>";
 
-        var created = service.createPage(title, spaceKey, initialContent, null, false);
+        var created = service.createPage(title, spaceKey, initialContent, false);
         assertTrue(created.created());
         assertNotNull(created.id());
         assertNotNull(created.version(), "Confluence should return the initial page version");

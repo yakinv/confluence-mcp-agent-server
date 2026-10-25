@@ -9,7 +9,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Opt-in integration test. It creates a real page, so it only runs when
- * CONFLUENCE_INTEGRATION_TEST=true is explicitly set in the environment.
+ * CONFLUENCE_INTEGRATION_TEST=true is explicitly set and CONFLUENCE_TEST_DRAFTS_PARENT_ID
+ * points to a root page in CONFLUENCE_TEST_SPACE_KEY.
  */
 class ConfluenceCreatePageIntegrationTest {
 
@@ -18,11 +19,11 @@ class ConfluenceCreatePageIntegrationTest {
     void createsPageInConfiguredTestSpaceAndReadsItBack() throws Exception {
         String spaceKey = requiredEnv("CONFLUENCE_TEST_SPACE_KEY");
         ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
-        PageService service = new PageService(client);
+        PageService service = new PageService(client, requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID"));
         String title = "MCP integration test " + System.currentTimeMillis();
         String content = "<p>Created by the Confluence MCP integration test.</p>";
 
-        var created = service.createPage(title, spaceKey, content, null, false);
+        var created = service.createPage(title, spaceKey, content, false);
 
         assertTrue(created.created());
         assertNotNull(created.id());
