@@ -47,6 +47,16 @@ public class ConfluenceClient {
         return sendRequest("POST", uri, jsonPayload);
     }
 
+    /** Updates an existing Confluence page from a JSON payload. */
+    public String updatePage(String pageId, String jsonPayload) throws IOException, InterruptedException {
+        validatePageId(pageId);
+        if (jsonPayload == null || jsonPayload.isBlank()) {
+            throw new IllegalArgumentException("Page payload must not be empty");
+        }
+        URI uri = URI.create(config.baseUrl() + "/rest/api/content/" + pageId);
+        return sendRequest("PUT", uri, jsonPayload);
+    }
+
     /** Converts a Confluence webui link into an absolute URL, preserving configured context paths. */
     public String absoluteConfluenceUrl(String webui) {
         if (webui == null || webui.isBlank()) {

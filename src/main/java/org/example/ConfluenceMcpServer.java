@@ -34,12 +34,14 @@ public class ConfluenceMcpServer {
         server.addTool(createSearchPagesTool(confluenceClient));
         server.addTool(createGetPageTool(confluenceClient));
         server.addTool(createGetPageTemplateTool(confluenceClient));
-        server.addTool(createCreatePageTool(new PageService(confluenceClient)));
+        PageService pageService = new PageService(confluenceClient);
+        server.addTool(createCreatePageTool(pageService));
+        server.addTool(createUpdatePageTool(pageService));
 
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
         System.err.println("Confluence MCP server started.");
-        System.err.println("Registered tools: search_pages, get_page, get_page_template, create_page.");
+        System.err.println("Registered tools: search_pages, get_page, get_page_template, create_page, update_page.");
 
         // Сервер остаётся активным, пока MCP-клиент держит STDIO открытым.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -175,6 +177,38 @@ public class ConfluenceMcpServer {
                         boolean dryRun = getOptionalBoolean(args, "dry_run", false);
 
                         var result = pageService.createPage(title, spaceKey, content, parentId, dryRun);
+                        return success(mapper.writeValueAsString(result));
+                    } catch (Exception e) {
+                        return failure(e);
+                    }
+                })
+                .build();
+    }
+
+    private static McpServerFeatures.SyncToolSpecification createUpdatePageTool(PageService pageService) {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "page_id", Map.of("type", "string", "description", "Числовой ID существующей страницы Confluence"),
+                        "content", Map.of("type", "string", "description", "Новое содержимое в Confluence Storage Format (XHTML), не Markdown"),
+                        "title", Map.of("type", "string", "description", "Необязательный новый заголовок; если не задан, текущий сохраняется"),
+                        "dry_run", Map.of("type", "boolean", "description", "Если true, проверяет страницу и версию, но не сохраняет изменения")
+                ),
+                "required", List.of("page_id", "content")
+        );
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("update_page", schema)
+                        .description("Обновляет существующую страницу Confluence. Автоматически читает текущую версию и отправляет version.number + 1. content должен быть в Confluence Storage Format. Для предварительной проверки используйте dry_run=true.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        String pageId = getRequiredString(args, "page_id");
+                        String content = getRequiredString(args, "content");
+                        String title = getOptionalString(args, "title");
+                        boolean dryRun = getOptionalBoolean(args, "dry_run", false);
+                        var result = pageService.updatePage(pageId, title, content, dryRun);
                         return success(mapper.writeValueAsString(result));
                     } catch (Exception e) {
                         return failure(e);

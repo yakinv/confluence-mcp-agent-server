@@ -88,6 +88,60 @@ public final class PageService {
                 "Page created successfully.");
     }
 
+    /** Updates an existing page using its current version + 1, as required by Confluence. */
+    public org.example.model.UpdatePageResult updatePage(
+            String pageId,
+            String title,
+            String content,
+            boolean dryRun) throws IOException, InterruptedException {
+        if (pageId == null || !pageId.matches("\\d+")) {
+            throw new IllegalArgumentException("page_id must contain digits only");
+        }
+        if (title != null && (title.isBlank() || title.length() > 255)) {
+            throw new IllegalArgumentException("title must be non-empty and not exceed 255 characters when provided");
+        }
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("content must be a non-empty string in Confluence Storage Format");
+        }
+
+        JsonNode current = parseJson(client.getPage(pageId), "current page");
+        String currentTitle = current.path("title").asText("");
+        String spaceKey = current.path("space").path("key").asText("");
+        int currentVersion = current.path("version").path("number").asInt(0);
+        if (currentTitle.isBlank() || spaceKey.isBlank() || currentVersion < 1) {
+            throw new IOException("Confluence response is missing the page title, space key, or current version");
+        }
+        String updatedTitle = title == null ? currentTitle : title.trim();
+        int nextVersion = currentVersion + 1;
+        String webui = current.path("_links").path("webui").asText("");
+        String url = webui.isBlank() ? null : client.absoluteConfluenceUrl(webui);
+
+        if (dryRun) {
+            return new org.example.model.UpdatePageResult(false, true, pageId, updatedTitle,
+                    spaceKey, nextVersion, url, "Validation successful. No page was updated.");
+        }
+
+        ObjectNode payload = mapper.createObjectNode();
+        payload.put("id", pageId);
+        payload.put("type", "page");
+        payload.put("title", updatedTitle);
+        payload.putObject("space").put("key", spaceKey);
+        ObjectNode storage = payload.putObject("body").putObject("storage");
+        storage.put("value", content);
+        storage.put("representation", "storage");
+        payload.putObject("version").put("number", nextVersion);
+
+        String response = client.updatePage(pageId, mapper.writeValueAsString(payload));
+        JsonNode updated = parseJson(response, "updated page response");
+        int returnedVersion = updated.path("version").path("number").asInt(nextVersion);
+        String returnedTitle = updated.path("title").asText(updatedTitle);
+        String returnedSpace = updated.path("space").path("key").asText(spaceKey);
+        String returnedWebui = updated.path("_links").path("webui").asText(webui);
+        String returnedUrl = returnedWebui.isBlank() ? url : client.absoluteConfluenceUrl(returnedWebui);
+        return new org.example.model.UpdatePageResult(true, false, pageId, returnedTitle,
+                returnedSpace, returnedVersion, returnedUrl, "Page updated successfully.");
+    }
+
     private static void validate(String title, String spaceKey, String content, String parentId) {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("title must be a non-empty string");
