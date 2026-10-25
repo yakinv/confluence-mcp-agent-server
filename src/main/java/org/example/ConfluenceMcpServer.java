@@ -32,6 +32,7 @@ public class ConfluenceMcpServer {
                 .build();
 
         server.addTool(createSearchPagesTool(confluenceClient));
+        server.addTool(createListPagesTool(confluenceClient));
         server.addTool(createGetPageTool(confluenceClient));
         server.addTool(createGetPageTemplateTool(confluenceClient));
         PageService pageService = new PageService(confluenceClient);
@@ -41,7 +42,7 @@ public class ConfluenceMcpServer {
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
         System.err.println("Confluence MCP server started.");
-        System.err.println("Registered tools: search_pages, get_page, get_page_template, create_page, update_page.");
+        System.err.println("Registered tools: search_pages, list_pages, get_page, get_page_template, create_page, update_page.");
 
         // Сервер остаётся активным, пока MCP-клиент держит STDIO открытым.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -78,6 +79,38 @@ public class ConfluenceMcpServer {
 
                         String result = client.searchPages(query);
                         return success(result);
+                    } catch (Exception e) {
+                        return failure(e);
+                    }
+                })
+                .build();
+    }
+
+    private static McpServerFeatures.SyncToolSpecification createListPagesTool(ConfluenceClient client) {
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence; если не указан, берётся из CONFLUENCE_DEFAULT_SPACE_KEY или CONFLUENCE_TEST_SPACE_KEY"),
+                        "start", Map.of("type", "integer", "minimum", 0, "description", "Смещение для постраничной выдачи; по умолчанию 0"),
+                        "limit", Map.of("type", "integer", "minimum", 1, "maximum", 100, "description", "Количество страниц; по умолчанию 25, максимум 100")
+                ),
+                "required", List.of()
+        );
+
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("list_pages", schema)
+                        .description("Возвращает страницы указанного пространства с постраничной выдачей. Используйте start/limit для следующей страницы результатов.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        String spaceKey = getOptionalString(args, "space_key");
+                        if (spaceKey == null) {
+                            spaceKey = getDefaultSpaceKeyFromEnvironment();
+                        }
+                        int start = getOptionalInteger(args, "start", 0);
+                        int limit = getOptionalInteger(args, "limit", 25);
+                        return success(client.listPages(spaceKey, start, limit));
                     } catch (Exception e) {
                         return failure(e);
                     }
@@ -155,7 +188,7 @@ public class ConfluenceMcpServer {
                 "type", "object",
                 "properties", Map.of(
                         "title", Map.of("type", "string", "description", "Заголовок новой страницы Confluence"),
-                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence"),
+                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence; если не указан, берётся из CONFLUENCE_DEFAULT_SPACE_KEY или CONFLUENCE_TEST_SPACE_KEY"),
                         "content", Map.of("type", "string", "description", "Содержимое в Confluence Storage Format (XHTML), не Markdown"),
                         "parent_id", Map.of("type", "string", "description", "Необязательный числовой ID родительской страницы"),
                         "dry_run", Map.of("type", "boolean", "description", "Если true, проверяет аргументы и родителя, но не создаёт страницу")
@@ -217,6 +250,18 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
+    private static String getDefaultSpaceKeyFromEnvironment() {
+        String value = System.getenv("CONFLUENCE_DEFAULT_SPACE_KEY");
+        if (value == null || value.isBlank()) {
+            value = System.getenv("CONFLUENCE_TEST_SPACE_KEY");
+        }
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Provide 'space_key' or set CONFLUENCE_DEFAULT_SPACE_KEY (CONFLUENCE_TEST_SPACE_KEY is also accepted)");
+        }
+        return value.trim();
+    }
+
     private static String getOptionalString(Map<String, Object> arguments, String name) {
         Object value = arguments.get(name);
         if (value == null) {
@@ -226,6 +271,22 @@ public class ConfluenceMcpServer {
             throw new IllegalArgumentException("Argument '" + name + "' must be a string");
         }
         return text.isBlank() ? null : text;
+    }
+
+    private static int getOptionalInteger(Map<String, Object> arguments, String name, int defaultValue) {
+        Object value = arguments.get(name);
+        if (value == null) {
+            return defaultValue;
+        }
+        if (!(value instanceof Number number)) {
+            throw new IllegalArgumentException("Argument '" + name + "' must be an integer");
+        }
+        double numericValue = number.doubleValue();
+        if (!Double.isFinite(numericValue) || numericValue != Math.rint(numericValue)
+                || numericValue < Integer.MIN_VALUE || numericValue > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Argument '" + name + "' must be an integer");
+        }
+        return (int) numericValue;
     }
 
     private static boolean getOptionalBoolean(Map<String, Object> arguments, String name, boolean defaultValue) {

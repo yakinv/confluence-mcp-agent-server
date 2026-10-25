@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -19,15 +20,22 @@ class ConfluenceClientTest {
     private String baseUrl;
     private final AtomicReference<String> lastPath = new AtomicReference<>();
     private final AtomicReference<String> lastAuthorization = new AtomicReference<>();
+    private final AtomicInteger responseStatus = new AtomicInteger(404);
+    private final AtomicReference<String> responseBody = new AtomicReference<>(
+            "diagnostic secret that must not leak");
 
     @BeforeEach
     void startServer() throws IOException {
+        lastPath.set(null);
+        lastAuthorization.set(null);
+        responseStatus.set(404);
+        responseBody.set("diagnostic secret that must not leak");
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             lastPath.set(exchange.getRequestURI().toString());
             lastAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
-            byte[] body = "diagnostic secret that must not leak".getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(404, body.length);
+            byte[] body = responseBody.get().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(responseStatus.get(), body.length);
             try (var output = exchange.getResponseBody()) {
                 output.write(body);
             }
@@ -70,6 +78,47 @@ class ConfluenceClientTest {
         assertNotNull(lastPath.get());
         assertTrue(lastPath.get().startsWith("/rest/api/content/search?cql="));
         assertTrue(lastPath.get().contains("limit=25"));
+    }
+
+    @Test
+    void listsPagesWithSpaceAndPaginationParameters() {
+        assertThrows(ConfluenceApiException.class, () -> client().listPages("DEV", 25, 10));
+        assertNotNull(lastPath.get());
+        assertTrue(lastPath.get().startsWith("/rest/api/content?"));
+        assertTrue(lastPath.get().contains("spaceKey=DEV"));
+        assertTrue(lastPath.get().contains("type=page"));
+        assertTrue(lastPath.get().contains("start=25"));
+        assertTrue(lastPath.get().contains("limit=10"));
+        assertTrue(lastPath.get().contains("expand=space,version,_links"));
+    }
+
+    @Test
+    void listsPagesFromSuccessfulResponse() throws IOException, InterruptedException {
+        String json = """
+                {"results":[{"id":"123","type":"page","title":"Deployment guide",
+                  "space":{"key":"DOCS","name":"Documentation"},
+                  "version":{"number":3},"_links":{"webui":"/display/DOCS/Deployment+guide"}}],
+                 "start":0,"limit":10,"size":1,"_links":{"self":"/rest/api/content?spaceKey=DOCS"}}
+                """;
+        responseStatus.set(200);
+        responseBody.set(json);
+
+        String result = client().listPages("DOCS", 0, 10);
+
+        assertEquals(json, result);
+        assertNotNull(lastPath.get());
+        assertTrue(lastPath.get().startsWith("/rest/api/content?"));
+        assertTrue(lastPath.get().contains("spaceKey=DOCS"));
+        assertEquals("Bearer test-token", lastAuthorization.get());
+    }
+
+    @Test
+    void rejectsInvalidListPagesArgumentsBeforeHttpCall() {
+        ConfluenceClient client = client();
+        assertThrows(IllegalArgumentException.class, () -> client.listPages("bad key", 0, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listPages("DEV", -1, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listPages("DEV", 0, 101));
+        assertNull(lastPath.get());
     }
 
     @Test

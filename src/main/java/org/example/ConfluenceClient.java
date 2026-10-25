@@ -80,6 +80,27 @@ public class ConfluenceClient {
         }
     }
 
+    /** Lists pages in a space, with explicit pagination. */
+    public String listPages(String spaceKey, int start, int limit) throws IOException, InterruptedException {
+        if (spaceKey == null || !spaceKey.matches("[A-Za-z0-9_-]{1,255}")) {
+            throw new IllegalArgumentException("space_key must contain 1-255 letters, digits, underscores or hyphens");
+        }
+        if (start < 0) {
+            throw new IllegalArgumentException("start must be zero or greater");
+        }
+        if (limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("limit must be between 1 and 100");
+        }
+
+        String encodedSpaceKey = URLEncoder.encode(spaceKey, StandardCharsets.UTF_8);
+        URI uri = URI.create(config.baseUrl()
+                + "/rest/api/content?spaceKey=" + encodedSpaceKey
+                + "&type=page&start=" + start
+                + "&limit=" + limit
+                + "&expand=space,version,_links");
+        return sendRequest("GET", uri, null);
+    }
+
     public String searchPages(String query) throws IOException, InterruptedException {
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("Search query must not be empty");
