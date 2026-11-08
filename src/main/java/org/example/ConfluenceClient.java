@@ -101,6 +101,25 @@ public class ConfluenceClient {
         return sendRequest("GET", uri, null);
     }
 
+    /** Lists direct child pages of the configured template catalog root. */
+    public String listTemplates(String catalogRootPageId, int start, int limit)
+            throws IOException, InterruptedException {
+        validatePageId(catalogRootPageId);
+        if (start < 0) {
+            throw new IllegalArgumentException("start must be zero or greater");
+        }
+        if (limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("limit must be between 1 and 100");
+        }
+
+        URI uri = URI.create(config.baseUrl()
+                + "/rest/api/content/" + catalogRootPageId
+                + "/child/page?start=" + start
+                + "&limit=" + limit
+                + "&expand=space,version,_links");
+        return sendRequest("GET", uri, null);
+    }
+
     public String searchPages(String query) throws IOException, InterruptedException {
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("Search query must not be empty");

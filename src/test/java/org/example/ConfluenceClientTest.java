@@ -122,6 +122,39 @@ class ConfluenceClientTest {
     }
 
     @Test
+    void listsTemplatesFromCatalogRootWithPagination() {
+        assertThrows(ConfluenceApiException.class,
+                () -> client().listTemplates("98765", 25, 10));
+
+        assertEquals("/rest/api/content/98765/child/page?start=25&limit=10&expand=space,version,_links",
+                lastPath.get());
+        assertEquals("Bearer test-token", lastAuthorization.get());
+    }
+
+    @Test
+    void returnsTemplateListFromSuccessfulResponse() throws IOException, InterruptedException {
+        String json = """
+                {"results":[{"id":"123","type":"page","title":"Technical specification",
+                  "space":{"key":"DOCS"},"version":{"number":4}}],
+                 "start":0,"limit":25,"size":1}
+                """;
+        responseStatus.set(200);
+        responseBody.set(json);
+
+        assertEquals(json, client().listTemplates("98765", 0, 25));
+        assertTrue(lastPath.get().startsWith("/rest/api/content/98765/child/page?"));
+    }
+
+    @Test
+    void rejectsInvalidTemplateCatalogArgumentsBeforeHttpCall() {
+        ConfluenceClient client = client();
+        assertThrows(IllegalArgumentException.class, () -> client.listTemplates("abc", 0, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listTemplates("123", -1, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listTemplates("123", 0, 101));
+        assertNull(lastPath.get());
+    }
+
+    @Test
     void rejectsEmptySearchQuery() {
         assertThrows(IllegalArgumentException.class, () -> client().searchPages("  "));
     }
