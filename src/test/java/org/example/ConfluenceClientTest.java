@@ -126,9 +126,70 @@ class ConfluenceClientTest {
         assertThrows(ConfluenceApiException.class,
                 () -> client().listTemplates("98765", 25, 10));
 
-        assertEquals("/rest/api/content/98765/child/page?start=25&limit=10&expand=space,version,_links",
+        assertEquals(
+                "/rest/api/content/98765/child/page?start=25&limit=10&expand=space,version,_links",
                 lastPath.get());
         assertEquals("Bearer test-token", lastAuthorization.get());
+    }
+
+    @Test
+    void readsContentPropertyUsingDedicatedEndpoint() throws Exception {
+        String json = """
+            {
+              "id": "2129933",
+              "key": "ai-document-template",
+              "value": {
+                "schemaVersion": 1,
+                "templateType": "technical-specification",
+                "description": "Technical specification template",
+                "active": true
+              }
+            }
+            """;
+
+        responseStatus.set(200);
+        responseBody.set(json);
+
+        String result = client().getContentProperty(
+                "917507", "ai-document-template");
+
+        assertEquals(json, result);
+        assertEquals(
+                "/rest/api/content/917507/property/ai-document-template",
+                lastPath.get());
+        assertEquals("Bearer test-token", lastAuthorization.get());
+    }
+
+    @Test
+    void mapsContentPropertyNotFoundToApiException() {
+        ConfluenceApiException error = assertThrows(
+                ConfluenceApiException.class,
+                () -> client().getContentProperty(
+                        "917507", "ai-document-template"));
+
+        assertEquals(404, error.statusCode());
+        assertEquals(
+                "/rest/api/content/917507/property/ai-document-template",
+                lastPath.get());
+    }
+
+    @Test
+    void rejectsInvalidContentPropertyArgumentsBeforeHttpCall() {
+        ConfluenceClient client = client();
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> client.getContentProperty("abc", "ai-document-template"));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> client.getContentProperty("123", "bad/key"));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> client.getContentProperty("123", " "));
+
+        assertNull(lastPath.get());
     }
 
     @Test

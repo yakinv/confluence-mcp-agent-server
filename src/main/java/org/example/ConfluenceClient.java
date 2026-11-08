@@ -105,6 +105,7 @@ public class ConfluenceClient {
     public String listTemplates(String catalogRootPageId, int start, int limit)
             throws IOException, InterruptedException {
         validatePageId(catalogRootPageId);
+
         if (start < 0) {
             throw new IllegalArgumentException("start must be zero or greater");
         }
@@ -117,6 +118,31 @@ public class ConfluenceClient {
                 + "/child/page?start=" + start
                 + "&limit=" + limit
                 + "&expand=space,version,_links");
+
+        return sendRequest("GET", uri, null);
+    }
+
+    /**
+     * Reads a Content Property from a Confluence page.
+     */
+    public String getContentProperty(String pageId, String propertyKey)
+            throws IOException, InterruptedException {
+
+        validatePageId(pageId);
+
+        if (propertyKey == null
+                || !propertyKey.matches("[A-Za-z0-9._-]{1,255}")) {
+            throw new IllegalArgumentException("Invalid Content Property key");
+        }
+
+        String encodedKey = URLEncoder.encode(
+                propertyKey,
+                StandardCharsets.UTF_8);
+
+        URI uri = URI.create(config.baseUrl()
+                + "/rest/api/content/" + pageId
+                + "/property/" + encodedKey);
+
         return sendRequest("GET", uri, null);
     }
 
