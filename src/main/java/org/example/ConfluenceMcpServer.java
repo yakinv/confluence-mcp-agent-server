@@ -8,6 +8,7 @@ import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.util.function.Supplier;
 
 import java.util.List;
 import java.util.Map;
@@ -36,7 +37,10 @@ public class ConfluenceMcpServer {
         server.addTool(createListPagesTool(confluenceClient));
         server.addTool(createGetPageTool(confluenceClient));
         server.addTool(createGetPageTemplateTool(confluenceClient, templateService));
-        server.addTool(createListTemplatesTool(templateService));
+        server.addTool(createListTemplatesTool(
+                () -> System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"),
+                templateService::listTemplates
+        ));
         PageService pageService = new PageService(confluenceClient);
         server.addTool(createCreatePageTool(pageService));
         server.addTool(createUpdatePageTool(pageService));
@@ -187,35 +191,63 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createListTemplatesTool(
-            TemplateService templateService) {
+
+    @FunctionalInterface
+    interface TemplateLister {
+        String list(String rootPageId, int start, int limit) throws Exception;
+    }
+
+    static McpServerFeatures.SyncToolSpecification createListTemplatesTool(
+            Supplier<String> rootPageIdSupplier,
+            TemplateLister templateLister
+    ) {
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
-                        "start", Map.of("type", "integer", "minimum", 0,
-                                "description", "Смещение для постраничной выдачи; по умолчанию 0"),
-                        "limit", Map.of("type", "integer", "minimum", 1, "maximum", 100,
-                                "description", "Количество шаблонов; по умолчанию 25, максимум 100")
+                        "start", Map.of(
+                                "type", "integer",
+                                "minimum", 0,
+                                "description", "Смещение для постраничной выдачи; по умолчанию 0"
+                        ),
+                        "limit", Map.of(
+                                "type", "integer",
+                                "minimum", 1,
+                                "maximum", 100,
+                                "description", "Количество шаблонов; по умолчанию 25, максимум 100"
+                        )
                 ),
                 "required", List.of()
         );
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("list_templates", schema)
-                        .description("Возвращает непосредственные дочерние страницы каталога CONFLUENCE_TEMPLATES_ROOT_ID, у которых есть корректные активные метаданные Content Property ai-document-template. start/limit применяются к исходному списку дочерних страниц, поэтому возвращаемых активных шаблонов может быть меньше limit. Для чтения инструкций выбранного шаблона используйте get_page_template.")
+                        .description(
+                                "Возвращает непосредственные дочерние страницы каталога " +
+                                        "CONFLUENCE_TEMPLATES_ROOT_ID, у которых есть корректные " +
+                                        "активные метаданные Content Property ai-document-template. " +
+                                        "start/limit применяются к исходному списку дочерних страниц, " +
+                                        "поэтому возвращаемых активных шаблонов может быть меньше limit. " +
+                                        "Для чтения инструкций выбранного шаблона используйте get_page_template."
+                        )
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
-                        String rootPageId = System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID");
+                        String rootPageId = rootPageIdSupplier.get();
+
                         if (rootPageId == null || rootPageId.isBlank()) {
                             throw new IllegalStateException(
                                     "Environment variable is not set: CONFLUENCE_TEMPLATES_ROOT_ID");
                         }
+
                         rootPageId = rootPageId.trim();
+
                         Map<String, Object> args = request.arguments();
+
                         int start = getOptionalInteger(args, "start", 0);
                         int limit = getOptionalInteger(args, "limit", 25);
-                        String result = templateService.listTemplates(rootPageId, start, limit);
+
+                        String result = templateLister.list(rootPageId, start, limit);
+
                         return success(result);
                     } catch (Exception e) {
                         return failure(e);
