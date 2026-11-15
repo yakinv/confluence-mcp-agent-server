@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -218,6 +219,87 @@ class ConfluenceClientTest {
     @Test
     void rejectsEmptySearchQuery() {
         assertThrows(IllegalArgumentException.class, () -> client().searchPages("  "));
+    }
+
+    @Test
+    void absoluteConfluenceUrlHandlesRelativeUrlWithPageId() {
+        ConfluenceClient client = client();
+        String result = client.absoluteConfluenceUrl("/pages/viewpage.action?pageId=2326575");
+        assertNotNull(result);
+        // This should NOT contain duplicate pageId parameters like ?pageId=123?pageId=123
+        assertFalse(result.contains("?pageId=") && result.substring(result.indexOf("?pageId=") + 1).contains("?pageId="));
+        assertTrue(result.matches(".*http://127.0.0.1:[0-9]+/pages/viewpage.action\\?pageId=2326575"));
+    }
+
+    @Test
+    void absoluteConfluenceUrlHandlesAbsoluteUrlWithPageId() {
+        ConfluenceClient client = client();
+        String result = client.absoluteConfluenceUrl("http://localhost:8090/pages/viewpage.action?pageId=2326575");
+        assertNotNull(result);
+        assertEquals("http://localhost:8090/pages/viewpage.action?pageId=2326575", result);
+    }
+
+    @Test
+    void absoluteConfluenceUrlHandlesMultipleQueryParams() {
+        ConfluenceClient client = client();
+        String result = client.absoluteConfluenceUrl("/pages/viewpage.action?param1=value1&pageId=2326575&param2=value2");
+        assertNotNull(result);
+        // Should contain all parameters correctly
+        assertTrue(result.contains("?param1=value1"), "Should preserve param1");
+        assertTrue(result.contains("&pageId=2326575"), "Should preserve pageId");
+        assertTrue(result.contains("&param2=value2"), "Should preserve param2");
+        assertEquals(3, result.split("(&|\\?)").length - 1, "Should have exactly 3 query parameters"); 
+    }
+
+    @Test
+    void absoluteConfluenceUrlHandlesUrlWithoutQueryParams() {
+        ConfluenceClient client = client();
+        String result = client.absoluteConfluenceUrl("/pages/viewpage.action");
+        assertNotNull(result);
+        assertEquals("http://127.0.0.1:" + server.getAddress().getPort() + "/pages/viewpage.action", result);
+    }
+
+    @Test
+    void absoluteConfluenceUrlHandlesNullAndBlankInputs() {
+        ConfluenceClient client = client();
+        assertNull(client.absoluteConfluenceUrl(null));
+        assertNull(client.absoluteConfluenceUrl(""));
+        assertNull(client.absoluteConfluenceUrl("   "));
+    }
+
+    @Test
+    void absoluteConfluenceUrlRejectsMalformedUrlsWithDuplicatePageIds() {
+        ConfluenceClient client = client();
+        // Test with URL that has duplicate pageId parameters - should be rejected as invalid
+        assertThrows(IllegalArgumentException.class, () -> 
+            client.absoluteConfluenceUrl("/pages/viewpage.action?pageId=2326575&pageId=2326575"));
+    }
+
+    @Test
+    void absoluteConfluenceUrlHandlesCorrectParamWithQuestionMark() {
+        ConfluenceClient client = client();
+        // Test with URL that has a parameter value containing '?' - should NOT be rejected
+        String result = client.absoluteConfluenceUrl("/pages/viewpage.action?param=hello?world");
+        assertNotNull(result);
+        assertTrue(result.contains("?param=hello?world"), "Should preserve parameter with ? in value");
+    }
+
+    @Test
+    void absoluteConfluenceUrlRejectsAbsoluteDuplicatePageId() {
+        ConfluenceClient client = client();
+        // Test with absolute URL that has duplicate pageId parameters - should be rejected as invalid
+        assertThrows(IllegalArgumentException.class, () -> 
+            client.absoluteConfluenceUrl("http://localhost:8090/pages/viewpage.action?pageId=2326575&pageId=2326575"));
+    }
+
+    @Test
+    void absoluteConfluenceUrlHandlesFragmentWithoutDuplicatePageIds() {
+        ConfluenceClient client = client();
+        // Test with URL that has pageId in fragment - should NOT be rejected 
+        String result = client.absoluteConfluenceUrl("http://localhost:8090/pages/viewpage.action?pageId=123#section&pageId=456");
+        assertNotNull(result);
+        assertTrue(result.contains("?pageId=123"), "Should preserve pageId in query");
+        assertTrue(result.contains("#section&pageId=456"), "Should preserve fragment with pageId");
     }
 
     private ConfluenceClient client() {

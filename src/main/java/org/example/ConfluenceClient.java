@@ -62,22 +62,81 @@ public class ConfluenceClient {
         if (webui == null || webui.isBlank()) {
             return null;
         }
+        
         URI link = URI.create(webui);
+        
+        // Check for malformed URLs with duplicate pageId parameters in query only
+        String queryPart = link.getQuery();
+        if (queryPart != null && !queryPart.isEmpty()) {
+            if (hasDuplicatePageIds(queryPart)) {
+                throw new IllegalArgumentException("Invalid Confluence page link: malformed URL with duplicate 'pageId' parameters");
+            }
+        }
+        
         if (link.isAbsolute()) {
             return link.toString();
         }
         URI base = URI.create(config.baseUrl());
         String basePath = base.getPath() == null ? "" : base.getPath().replaceAll("/+$", "");
-        String path = webui.startsWith("/") ? webui : "/" + webui;
+        // Extract just the path part without query parameters
+        String rawPath;
+        int queryIndex = webui.indexOf('?');
+        if (queryIndex >= 0) {
+            rawPath = webui.substring(0, queryIndex);
+        } else {
+            rawPath = webui;
+        }
+        String path = rawPath.startsWith("/") ? rawPath : "/" + rawPath;
         if (!basePath.isEmpty() && !path.equals(basePath) && !path.startsWith(basePath + "/")) {
             path = basePath + path;
         }
+        // If there's a query part, pass it through but ensure proper handling of malformed URLs
         try {
             return new URI(base.getScheme(), null, base.getHost(), base.getPort(),
-                    path, link.getQuery(), link.getFragment()).toString();
+                    path, queryPart, link.getFragment()).toString();
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("Invalid Confluence page link", e);
         }
+    }
+
+    /**
+     * Checks if the query parameters contain duplicate 'pageId' parameters.
+     * This method avoids false positives by properly parsing parameters rather than 
+     * just checking for multiple '?' characters in a string.
+     * 
+     * The key distinction is:
+     * - /pages/viewpage.action?param=hello?world  # Should be accepted (question mark in value)
+     * - /pages/viewpage.action?pageId=2326575&pageId=2326575  # Should be rejected (duplicate pageId keys)
+     */
+    private boolean hasDuplicatePageIds(String query) {
+        if (query == null || query.isEmpty()) {
+            return false;
+        }
+        
+        // Split the query into individual parameters
+        String[] params = query.split("&");
+        int pageIdCount = 0;
+        
+        for (String param : params) {
+            // Handle parameter with '=' sign in value (e.g., "param=value?with?question") 
+            // or without "=" sign like just "pageId"
+            
+            // If there is no '=', check if it's a standalone pageId parameter
+            if (!param.contains("=")) {
+                if ("pageId".equalsIgnoreCase(param.trim())) {
+                    pageIdCount++;
+                }
+            } else {
+                // Split by first '=' to separate key from value 
+                int equalsIndex = param.indexOf('=');
+                String key = param.substring(0, equalsIndex).trim();
+                if ("pageId".equalsIgnoreCase(key)) {
+                    pageIdCount++;
+                }
+            }
+        }
+        
+        return pageIdCount > 1;
     }
 
     /** Lists pages in a space, with explicit pagination. */
