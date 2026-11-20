@@ -6,16 +6,22 @@ import org.example.service.PageService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
+import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 import java.util.List;
 import java.util.Map;
 
 import org.example.service.TemplateService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class ConfluenceMcpServer {
+
+    private static final Logger log = LoggerFactory.getLogger(ConfluenceMcpServer.class);
 
     public static void main(String[] args) {
         ConfluenceClient confluenceClient = new ConfluenceClient();
@@ -33,31 +39,66 @@ public class ConfluenceMcpServer {
                                 .build())
                 .build();
 
-        server.addTool(createSearchPagesTool(confluenceClient));
-        server.addTool(createListPagesTool(confluenceClient));
-        server.addTool(createGetPageTool(confluenceClient));
-        server.addTool(createGetPageTemplateTool(confluenceClient, templateService));
-        server.addTool(createListTemplatesTool(
+        server.addTool(withLogging("search_pages", createSearchPagesTool(confluenceClient)));
+        server.addTool(withLogging("list_pages", createListPagesTool(confluenceClient)));
+        server.addTool(withLogging("get_page", createGetPageTool(confluenceClient)));
+        server.addTool(withLogging("get_page_template", createGetPageTemplateTool(confluenceClient, templateService)));
+        server.addTool(withLogging("list_templates", createListTemplatesTool(
                 () -> System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"),
                 templateService::listTemplates
-        ));
+        )));
         PageService pageService = new PageService(confluenceClient);
-        server.addTool(createCreatePageTool(pageService));
-        server.addTool(createUpdatePageTool(pageService));
+        server.addTool(withLogging("create_page", createCreatePageTool(pageService)));
+        server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
 
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
-        System.err.println("Confluence MCP server started.");
-        System.err.println("Registered tools: search_pages, list_pages, get_page, get_page_template, list_templates, create_page, update_page.");
+        // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
+        log.info("Confluence MCP server started. Registered tools: "
+                + "search_pages, list_pages, get_page, get_page_template, "
+                + "list_templates, create_page, update_page.");
 
         // Сервер остаётся активным, пока MCP-клиент держит STDIO открытым.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
                 server.close();
             } catch (Exception e) {
-                System.err.println("Error closing MCP server: " + e.getMessage());
+                log.warn("Error closing MCP server: {}", e.getMessage());
             }
         }));
+    }
+
+    /**
+     * Оборачивает обработчик инструмента, логируя имя инструмента,
+     * длительность выполнения и исход вызова.
+     */
+    private static McpServerFeatures.SyncToolSpecification withLogging(
+            String toolName,
+            McpServerFeatures.SyncToolSpecification spec) {
+
+        BiFunction<McpSyncServerExchange, McpSchema.CallToolRequest, McpSchema.CallToolResult> original
+                = spec.callHandler();
+
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(spec.tool())
+                .callHandler((exchange, request) -> {
+                    long startNanos = System.nanoTime();
+                    try {
+                        McpSchema.CallToolResult result = original.apply(exchange, request);
+                        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
+                        if (Boolean.TRUE.equals(result.isError())) {
+                            log.warn("Tool call finished with error: {} ({} ms)", toolName, elapsedMs);
+                        } else {
+                            log.info("Tool call finished: {} ({} ms)", toolName, elapsedMs);
+                        }
+                        return result;
+                    } catch (Exception e) {
+                        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
+                        log.warn("Tool call failed: {} ({} ms): {}", toolName, elapsedMs, e.toString());
+                        throw e;
+                    }
+                })
+                .build();
     }
 
     private static McpServerFeatures.SyncToolSpecification createSearchPagesTool(

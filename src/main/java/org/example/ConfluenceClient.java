@@ -1,6 +1,8 @@
 package org.example;
 
 import org.example.config.ConfluenceConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.URI;
@@ -13,6 +15,8 @@ import java.nio.charset.StandardCharsets;
 
 /** Small HTTP client for the Confluence Data Center REST API. */
 public class ConfluenceClient {
+
+    private static final Logger log = LoggerFactory.getLogger(ConfluenceClient.class);
 
     private final HttpClient httpClient;
     private final ConfluenceConfig config;
@@ -250,6 +254,7 @@ public class ConfluenceClient {
 
         HttpRequest request = builder.method(method, publisher).build();
         final HttpResponse<String> response;
+        long startNanos = System.nanoTime();
         try {
             response = httpClient.send(
                     request,
@@ -259,12 +264,17 @@ public class ConfluenceClient {
             throw e;
         }
 
+        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
         int status = response.statusCode();
         if (status < 200 || status >= 300) {
+            log.warn("Confluence API request failed: {} {} -> {} ({} ms)",
+                    method, uri, status, elapsedMs);
             // Do not return the raw response body to the model: it may contain
             // internal diagnostics or sensitive content.
             throw new ConfluenceApiException(status);
         }
+        log.info("Confluence API request ok: {} {} -> {} ({} ms)",
+                method, uri, status, elapsedMs);
         return response.body();
     }
 
