@@ -1,0 +1,22 @@
+# Bitbucket Pipelines: сборка и unit-тесты на каждый push в main и на каждый pull request.
+# Интеграционные тесты отключены по умолчанию (запускаются только при CONFLUENCE_INTEGRATION_TEST=true).
+image: maven:3.9-eclipse-temurin-21
+
+pipelines:
+  branches:
+    main:
+      - step:
+          name: Build and test
+          caches:
+            - maven
+          script:
+            - mvn -B clean package
+  pull-requests:
+    base:
+      - main:
+          - step:
+              name: Build and test
+              caches:
+                - maven
+              script:
+                - mvn -B clean package
