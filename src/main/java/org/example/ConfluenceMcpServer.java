@@ -3,6 +3,7 @@ package org.example;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.service.PageService;
+import org.example.service.DocumentCreationService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -49,6 +50,8 @@ public class ConfluenceMcpServer {
         )));
         PageService pageService = new PageService(confluenceClient);
         server.addTool(withLogging("create_page", createCreatePageTool(pageService)));
+        DocumentCreationService documentCreationService = new DocumentCreationService(confluenceClient);
+        server.addTool(withLogging("create_document", createCreateDocumentTool(documentCreationService)));
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
 
         // В STDIO нельзя писать служебные сообщения в stdout:
@@ -56,7 +59,7 @@ public class ConfluenceMcpServer {
         // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, get_page_template, "
-                + "list_templates, create_page, update_page.");
+                + "list_templates, create_page, create_document, update_page.");
 
         // Сервер остаётся активным, пока MCP-клиент держит STDIO открытым.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -328,6 +331,47 @@ public class ConfluenceMcpServer {
                         boolean dryRun = getOptionalBoolean(args, "dry_run", false);
 
                         var result = pageService.createPage(title, spaceKey, content, dryRun);
+                        return success(mapper.writeValueAsString(result));
+                    } catch (Exception e) {
+                        return failure(e);
+                    }
+                })
+                .build();
+    }
+
+    private static McpServerFeatures.SyncToolSpecification createCreateDocumentTool(
+            DocumentCreationService documentCreationService) {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "title", Map.of("type", "string", "description", "Заголовок управляемого ИИ-документа"),
+                        "template_page_id", Map.of("type", "string", "description", "ID выбранного активного шаблона из list_templates"),
+                        "template_page_version", Map.of("type", "integer", "minimum", 1, "description", "Версия шаблона, инструкции которой использовались при подготовке содержимого"),
+                        "content", Map.of("type", "string", "description", "Подготовленное ИИ содержимое в Confluence Storage Format (XHTML), не Markdown"),
+                        "dry_run", Map.of("type", "boolean", "description", "Проверяет шаблон и корневую страницу черновиков без создания страницы и метаданных")
+                ),
+                "required", List.of("title", "template_page_id", "template_page_version", "content")
+        );
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("create_document", schema)
+                        .description("Создаёт управляемый ИИ-документ со статусом draft. Передавайте ID и версию шаблона, на основе которого подготовлено содержимое. Сервер повторно проверяет шаблон, определяет documentType по templateType и размещает страницу под CONFLUENCE_DRAFTS_PARENT_ID. Создаёт ai-document и начальное событие ai-document-status-history. Для предварительной проверки используйте dry_run=true. Не используйте этот инструмент для обычных страниц — для них предназначен create_page.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        String title = getRequiredString(args, "title");
+                        String templatePageId = getRequiredString(args, "template_page_id");
+                        int templateVersion = getOptionalInteger(args, "template_page_version", -1);
+                        String content = getRequiredString(args, "content");
+                        if (args.containsKey("parent_id") || args.containsKey("space_key")
+                                || args.containsKey("document_type") || args.containsKey("request_id")) {
+                            throw new IllegalArgumentException(
+                                    "parent_id, space_key and document_type are server-controlled; request_id is not supported yet");
+                        }
+                        boolean dryRun = getOptionalBoolean(args, "dry_run", false);
+                        var result = documentCreationService.createDocument(
+                                title, templatePageId, templateVersion, content, dryRun);
                         return success(mapper.writeValueAsString(result));
                     } catch (Exception e) {
                         return failure(e);

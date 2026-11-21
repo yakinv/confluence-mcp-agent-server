@@ -1,0 +1,185 @@
+package org.example;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.example.config.ConfluenceConfig;
+import org.example.service.DocumentCreationService;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class DocumentCreationServiceTest {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    @Test
+    void createsManagedDocumentWithMetadataAndInitialHistory() throws Exception {
+        FakeClient client = new FakeClient();
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertTrue(result.success());
+        assertEquals("456", result.page_id());
+        assertEquals("draft", result.document_status());
+        assertEquals("function-description", result.details() instanceof JsonNode node
+                ? node.path("document_type").asText() : "");
+        assertTrue(result.metadata_created());
+        assertTrue(result.history_created());
+        assertEquals("917505", client.createdParentId);
+        assertEquals("SPC", client.createdSpaceKey);
+        assertEquals("function-description", client.createdProperties.get("ai-document")
+                .path("value").path("documentType").asText());
+        assertEquals("draft", client.createdProperties.get("ai-document")
+                .path("value").path("status").asText());
+        assertTrue(client.createdProperties.get("ai-document").path("value")
+                .has("pendingStatusEvent"));
+        assertEquals("draft", client.createdProperties.get("ai-document-status-history")
+                .path("value").path("events").get(0).path("toStatus").asText());
+        assertFalse(client.updatedDocumentValue.has("pendingStatusEvent"));
+    }
+
+    @Test
+    void dryRunValidatesTemplateAndParentWithoutCreatingAnything() throws Exception {
+        FakeClient client = new FakeClient();
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", true);
+
+        assertTrue(result.valid());
+        assertFalse(result.success());
+        assertEquals("SPC", result.space_key());
+        assertEquals(0, client.pageCreateCount);
+        assertTrue(client.createdProperties.isEmpty());
+    }
+
+    @Test
+    void refusesToCreateWhenTemplateVersionHasChanged() throws Exception {
+        FakeClient client = new FakeClient();
+        client.templateVersion = 8;
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("TEMPLATE_VERSION_CHANGED", result.error_code());
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
+    void keepsCreatedPageAndReturnsPartialResultWhenMetadataWriteFails() throws Exception {
+        FakeClient client = new FakeClient();
+        client.failDocumentProperty = true;
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("456", result.page_id());
+        assertEquals("DOCUMENT_METADATA_CREATION_FAILED", result.error_code());
+        assertFalse(result.metadata_created());
+        assertFalse(result.history_created());
+        assertEquals(1, client.pageCreateCount);
+    }
+
+    @Test
+    void leavesPendingEventWhenInitialHistoryWriteFails() throws Exception {
+        FakeClient client = new FakeClient();
+        client.failHistoryProperty = true;
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("456", result.page_id());
+        assertEquals("DOCUMENT_HISTORY_CREATION_FAILED", result.error_code());
+        assertTrue(result.metadata_created());
+        assertFalse(result.history_created());
+        assertTrue(client.createdProperties.get("ai-document").path("value")
+                .has("pendingStatusEvent"));
+    }
+
+    private static DocumentCreationService service(FakeClient client) {
+        return new DocumentCreationService(client, "917505");
+    }
+
+    private static final class FakeClient extends ConfluenceClient {
+        private int templateVersion = 7;
+        private int pageCreateCount;
+        private String createdParentId;
+        private String createdSpaceKey;
+        private boolean failDocumentProperty;
+        private boolean failHistoryProperty;
+        private final Map<String, JsonNode> createdProperties = new HashMap<>();
+        private JsonNode updatedDocumentValue;
+
+        private FakeClient() {
+            super(new ConfluenceConfig("http://localhost", "test-token",
+                    Duration.ofSeconds(1), Duration.ofSeconds(1), 10));
+        }
+
+        @Override
+        public String getPage(String pageId) throws java.io.IOException {
+            if ("917507".equals(pageId)) {
+                return "{\"id\":\"917507\",\"type\":\"page\",\"version\":{\"number\":"
+                        + templateVersion + "}}";
+            }
+            if ("917505".equals(pageId)) {
+                return "{\"id\":\"917505\",\"type\":\"page\",\"space\":{\"key\":\"SPC\"},\"version\":{\"number\":2}}";
+            }
+            throw new java.io.IOException("Unexpected page ID " + pageId);
+        }
+
+        @Override
+        public String getContentProperty(String pageId, String propertyKey) throws java.io.IOException {
+            if ("917507".equals(pageId) && "ai-document-template".equals(propertyKey)) {
+                return propertyJson("101", propertyKey, 3,
+                        "{\"schemaVersion\":1,\"templateType\":\"function-description\",\"description\":\"Function specification\",\"active\":true}");
+            }
+            JsonNode created = createdProperties.get(propertyKey);
+            if ("456".equals(pageId) && "ai-document".equals(propertyKey) && created != null) {
+                return propertyJson("201", propertyKey, 1, created.path("value").toString());
+            }
+            throw new java.io.IOException("Unexpected property read " + pageId + "/" + propertyKey);
+        }
+
+        @Override
+        public String createPage(String jsonPayload) throws java.io.IOException {
+            pageCreateCount++;
+            JsonNode payload = MAPPER.readTree(jsonPayload);
+            createdParentId = payload.path("ancestors").get(0).path("id").asText();
+            createdSpaceKey = payload.path("space").path("key").asText();
+            return "{\"id\":\"456\",\"title\":\"Function description\",\"space\":{\"key\":\"SPC\"},\"version\":{\"number\":1},\"_links\":{\"webui\":\"/pages/viewpage.action?pageId=456\"}}";
+        }
+
+        @Override
+        public String createContentProperty(String pageId, String jsonPayload) throws java.io.IOException {
+            JsonNode payload = MAPPER.readTree(jsonPayload);
+            String key = payload.path("key").asText();
+            if (failDocumentProperty && "ai-document".equals(key)) {
+                throw new java.io.IOException("Simulated metadata write failure");
+            }
+            if (failHistoryProperty && "ai-document-status-history".equals(key)) {
+                throw new java.io.IOException("Simulated history write failure");
+            }
+            JsonNode property = MAPPER.createObjectNode()
+                    .put("id", "201").put("key", key)
+                    .set("value", payload.path("value").deepCopy());
+            JsonNode complete = ((com.fasterxml.jackson.databind.node.ObjectNode) property)
+                    .set("version", MAPPER.createObjectNode().put("number", 1));
+            createdProperties.put(key, complete);
+            return complete.toString();
+        }
+
+        @Override
+        public String updateContentProperty(String pageId, String propertyKey, String jsonPayload)
+                throws java.io.IOException {
+            JsonNode payload = MAPPER.readTree(jsonPayload);
+            updatedDocumentValue = payload.path("value").deepCopy();
+            return propertyJson("201", propertyKey, 2, updatedDocumentValue.toString());
+        }
+
+        private static String propertyJson(String id, String key, int version, String value) {
+            return "{\"id\":\"" + id + "\",\"key\":\"" + key
+                    + "\",\"version\":{\"number\":" + version + "},\"value\":" + value + "}";
+        }
+    }
+}

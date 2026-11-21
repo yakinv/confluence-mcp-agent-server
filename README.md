@@ -21,7 +21,7 @@
 - `CONFLUENCE_REQUEST_TIMEOUT_SECONDS` — таймаут одного HTTP-запроса, по умолчанию `30`.
 - `CONFLUENCE_SEARCH_LIMIT` — размер выдачи `search_pages`, от `1` до `100`, по умолчанию `10`.
 - `CONFLUENCE_TEMPLATES_ROOT_ID` — числовой ID корневой страницы каталога шаблонов. Непосредственные дочерние страницы считаются доступными шаблонами; переменная обязательна для `list_templates`.
-- `CONFLUENCE_DRAFTS_PARENT_ID` — числовой ID корневой страницы черновиков; обязателен для `create_page`. Значение задаётся только в окружении MCP-сервера и не может быть переопределено клиентом.
+- `CONFLUENCE_DRAFTS_PARENT_ID` — числовой ID корневой страницы черновиков; обязателен для `create_page` и `create_document`. Значение задаётся только в окружении MCP-сервера и не может быть переопределено клиентом.
 
 Не добавляйте токен в исходники, `pom.xml` или конфигурацию, которую коммитите в Git.
 
@@ -42,6 +42,7 @@ Fat JAR создаётся в `target/`.
 - `get_page_template`
 - `list_templates`
 - `create_page`
+- `create_document`
 - `update_page`
 
 HTTP-клиент использует Bearer PAT, общие таймауты и безопасные сообщения об HTTP-ошибках.
@@ -100,6 +101,32 @@ mvn -Dtest=DocumentPreparationIntegrationTest test
 Тест создаёт настоящую страницу и обновляет её, поэтому оставляет тестовый документ в пространстве `MCPTEST`. Содержимое документа формируется детерминированно в самом тесте: это проверяет интеграцию Confluence API и сервисов, но не оценивает, насколько LLM следует инструкциям шаблона.
 
 
+### Интеграционный тест управляемого документа (`create_document`)
+
+`ConfluenceCreateDocumentIntegrationTest` проверяет `create_document` на реальном Confluence. Он выбирает активный шаблон из `CONFLUENCE_TEST_TEMPLATES_ROOT_ID`, проверяет успешный `dry_run`, проверяет отказ при устаревшей версии шаблона, затем создаёт управляемый документ под `CONFLUENCE_TEST_DRAFTS_PARENT_ID`.
+
+После создания тест повторно читает страницу и обе Content Properties (`ai-document` и `ai-document-status-history`). Проверяются тип документа, версия шаблона, версия страницы, статус `draft`, начальное событие `null → draft` и отсутствие `pendingStatusEvent` после успешного завершения.
+
+Используются те же переменные окружения, что и для `DocumentPreparationIntegrationTest`:
+
+```text
+CONFLUENCE_INTEGRATION_TEST=true
+CONFLUENCE_TEST_SPACE_KEY=MCPTEST
+CONFLUENCE_TEST_TEMPLATES_ROOT_ID=2129921
+CONFLUENCE_TEST_DRAFTS_PARENT_ID=1540126
+CONFLUENCE_BASE_URL=http://localhost:8090
+CONFLUENCE_TOKEN=<действующий PAT>
+```
+
+`CONFLUENCE_TEST_TEMPLATE_TYPE` необязательна и позволяет выбрать шаблон определённого типа. В IntelliJ IDEA запусти `ConfluenceCreateDocumentIntegrationTest` как JUnit-тест с этими переменными. Из терминала:
+
+```bash
+mvn -Dtest=ConfluenceCreateDocumentIntegrationTest test
+```
+
+Тест создаёт один настоящий документ и оставляет его в тестовом пространстве `MCPTEST` для ручной проверки. Повторные запуски создают новые страницы с уникальными заголовками. Без `CONFLUENCE_INTEGRATION_TEST=true` тест пропускается и не обращается к Confluence.
+
+
 ## Обновление страницы (`update_page`)
 
 Инструмент `update_page` обновляет существующую страницу по числовому `page_id`. Обязательный параметр `content` должен быть в Confluence Storage Format (XHTML), а `title` необязателен: если его не передать, текущий заголовок сохраняется. Сервер сначала читает страницу, затем отправляет обновление с `version.number`, увеличенным на 1. Это стандартное требование REST API Confluence; если страницу параллельно изменит другой пользователь, API может отклонить обновление из-за конфликта версии.
@@ -126,3 +153,22 @@ mvn -Dtest=DocumentPreparationIntegrationTest test
 `list_pages` возвращает страницы из пространства. Параметр `space_key` необязателен: если он не передан, используется `CONFLUENCE_DEFAULT_SPACE_KEY`, а если она не задана — `CONFLUENCE_TEST_SPACE_KEY`. Если нет ни аргумента, ни одной из переменных, инструмент вернёт понятную ошибку. Параметры `start` (по умолчанию `0`) и `limit` (по умолчанию `25`, допустимо `1–100`) необязательны. Ответ Confluence содержит `results`, `start`, `limit`, `size` и ссылки на следующую страницу, если она есть. Для следующей порции увеличьте `start` на фактическое число результатов предыдущего ответа.
 
 Пример с явным ключом: `{ "space_key": "MYTEST", "start": 0, "limit": 25 }`. Если ключ пространства задан в переменной окружения, можно передать только `{ "start": 0, "limit": 25 }`.
+
+
+### Создание страниц и управляемых документов
+
+`create_page` создаёт обычную страницу Confluence без метаданных жизненного цикла ИИ-документов. Его прежний контракт с `title`, `space_key`, `content` и `dry_run` сохранён.
+
+`create_document` создаёт управляемый ИИ-документ и принимает:
+
+- `title` — заголовок;
+- `template_page_id` — ID выбранного активного шаблона;
+- `template_page_version` — версия шаблона, инструкции которой использовал ИИ;
+- `content` — подготовленное содержимое в Confluence Storage Format;
+- `dry_run` — необязательная техническая проверка без создания страницы и метаданных.
+
+Сервер проверяет страницу и Content Property `ai-document-template`, повторно проверяет версию и активность шаблона непосредственно перед созданием, получает `documentType` из `templateType`, а пространство и родителя — из `CONFLUENCE_DRAFTS_PARENT_ID`. Аргументы `parent_id`, `space_key` и `document_type` для этого инструмента запрещены.
+
+При успешном создании сервер записывает `ai-document` со статусом `draft`, затем начальное событие `null → draft` в `ai-document-status-history` через временное поле `pendingStatusEvent`, после чего очищает pending-поле. При частичном сбое страница не удаляется автоматически: ответ содержит её `page_id`, код ошибки и признаки успешности записи метаданных/истории. Для восстановления потребуется предусмотренный архитектурой механизм `recover_document_operation`/`repair_document_metadata` (эти инструменты ещё не реализованы).
+
+`dry_run=true` возвращает `valid=true` при успешной проверке шаблона и корня черновиков, но ничего не записывает. Проверка содержательного соответствия шаблону остаётся ответственностью ИИ. Идемпотентность создания через `request_id` отложена для отдельного проектирования.

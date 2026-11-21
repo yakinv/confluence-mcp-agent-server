@@ -1,0 +1,114 @@
+package org.example.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.example.ConfluenceClient;
+import org.example.model.ContentPropertyRecord;
+
+import java.io.IOException;
+
+/** Reads and writes Confluence Content Properties with explicit optimistic locking. */
+public final class ContentPropertyService {
+
+    private final ConfluenceClient client;
+    private final ObjectMapper mapper;
+
+    public ContentPropertyService(ConfluenceClient client) {
+        this(client, new ObjectMapper());
+    }
+
+    ContentPropertyService(ConfluenceClient client, ObjectMapper mapper) {
+        this.client = client;
+        this.mapper = mapper;
+    }
+
+    public ContentPropertyRecord get(String pageId, String key)
+            throws IOException, InterruptedException {
+        JsonNode root = parse(client.getContentProperty(pageId, key), "Content Property response");
+        return toRecord(root, key);
+    }
+
+    public ContentPropertyRecord create(String pageId, String key, JsonNode value)
+            throws IOException, InterruptedException {
+        validateKey(key);
+        validateValue(value);
+
+        ObjectNode payload = mapper.createObjectNode();
+        payload.put("key", key);
+        payload.set("value", value.deepCopy());
+
+        JsonNode response = parse(
+                client.createContentProperty(pageId, mapper.writeValueAsString(payload)),
+                "created Content Property response");
+        return toRecord(response, key);
+    }
+
+    /**
+     * Updates the exact property revision supplied by the caller. Confluence performs
+     * the final compare-and-set using the next version number and returns HTTP 409
+     * when another writer has changed the property. This method never retries blindly.
+     */
+    public ContentPropertyRecord update(
+            String pageId,
+            ContentPropertyRecord expected,
+            JsonNode newValue
+    ) throws IOException, InterruptedException {
+        if (expected == null) {
+            throw new IllegalArgumentException("Expected Content Property revision is required");
+        }
+        validateValue(newValue);
+        if (expected.version() == Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Content Property version cannot be incremented further");
+        }
+
+        ObjectNode payload = mapper.createObjectNode();
+        payload.put("id", expected.id());
+        payload.put("key", expected.key());
+        payload.set("value", newValue.deepCopy());
+        payload.putObject("version").put("number", expected.version() + 1);
+
+        JsonNode response = parse(
+                client.updateContentProperty(pageId, expected.key(), mapper.writeValueAsString(payload)),
+                "updated Content Property response");
+        return toRecord(response, expected.key());
+    }
+
+    private ContentPropertyRecord toRecord(JsonNode root, String expectedKey) throws IOException {
+        if (root == null || !root.isObject()) {
+            throw new IOException("Confluence returned an invalid Content Property object");
+        }
+        String id = root.path("id").asText("");
+        String key = root.path("key").asText("");
+        int version = root.path("version").path("number").asInt(0);
+        JsonNode value = root.get("value");
+        if (!expectedKey.equals(key)) {
+            throw new IOException("Confluence returned a Content Property with an unexpected key");
+        }
+        try {
+            return new ContentPropertyRecord(id, key, version, value);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Confluence returned incomplete Content Property metadata", e);
+        }
+    }
+
+    private JsonNode parse(String json, String description) throws IOException {
+        try {
+            return mapper.readTree(json);
+        } catch (Exception e) {
+            throw new IOException("Could not parse " + description, e);
+        }
+    }
+
+    private static void validateKey(String key) {
+        if (key == null || !key.matches("[A-Za-z0-9._-]{1,255}")) {
+            throw new IllegalArgumentException("Invalid Content Property key");
+        }
+    }
+
+    private static void validateValue(JsonNode value) {
+        if (value == null || !value.isObject()) {
+            throw new IllegalArgumentException("Content Property value must be a JSON object");
+        }
+    }
+}

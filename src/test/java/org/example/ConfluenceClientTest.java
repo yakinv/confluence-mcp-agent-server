@@ -21,6 +21,8 @@ class ConfluenceClientTest {
     private String baseUrl;
     private final AtomicReference<String> lastPath = new AtomicReference<>();
     private final AtomicReference<String> lastAuthorization = new AtomicReference<>();
+    private final AtomicReference<String> lastMethod = new AtomicReference<>();
+    private final AtomicReference<String> lastRequestBody = new AtomicReference<>();
     private final AtomicInteger responseStatus = new AtomicInteger(404);
     private final AtomicReference<String> responseBody = new AtomicReference<>(
             "diagnostic secret that must not leak");
@@ -29,12 +31,16 @@ class ConfluenceClientTest {
     void startServer() throws IOException {
         lastPath.set(null);
         lastAuthorization.set(null);
+        lastMethod.set(null);
+        lastRequestBody.set(null);
         responseStatus.set(404);
         responseBody.set("diagnostic secret that must not leak");
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             lastPath.set(exchange.getRequestURI().toString());
             lastAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            lastMethod.set(exchange.getRequestMethod());
+            lastRequestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] body = responseBody.get().getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(responseStatus.get(), body.length);
             try (var output = exchange.getResponseBody()) {
@@ -190,6 +196,46 @@ class ConfluenceClientTest {
                 IllegalArgumentException.class,
                 () -> client.getContentProperty("123", " "));
 
+        assertNull(lastPath.get());
+    }
+
+    @Test
+    void createsContentPropertyUsingPagePropertyCollectionEndpoint() throws Exception {
+        responseStatus.set(200);
+        responseBody.set("{\"id\":\"456\",\"key\":\"ai-document\"}");
+
+        String result = client().createContentProperty("123", "{\"key\":\"ai-document\",\"value\":{}} ");
+
+        assertEquals("{\"id\":\"456\",\"key\":\"ai-document\"}", result);
+        assertEquals("POST", lastMethod.get());
+        assertEquals("/rest/api/content/123/property", lastPath.get());
+        assertTrue(lastRequestBody.get().contains("ai-document"));
+        assertEquals("Bearer test-token", lastAuthorization.get());
+    }
+
+    @Test
+    void updatesContentPropertyByKeyAndPropagatesVersionConflict() {
+        responseStatus.set(409);
+
+        ConfluenceApiException error = assertThrows(ConfluenceApiException.class,
+                () -> client().updateContentProperty("123", "ai-document",
+                        "{\"id\":\"456\",\"key\":\"ai-document\",\"version\":{\"number\":2},\"value\":{}}"));
+
+        assertEquals(409, error.statusCode());
+        assertEquals("PUT", lastMethod.get());
+        assertEquals("/rest/api/content/123/property/ai-document", lastPath.get());
+        assertTrue(lastRequestBody.get().contains("\"number\":2"));
+    }
+
+    @Test
+    void rejectsInvalidContentPropertyWriteArgumentsBeforeHttpCall() {
+        ConfluenceClient client = client();
+        assertThrows(IllegalArgumentException.class,
+                () -> client.createContentProperty("abc", "{}"));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.createContentProperty("123", " "));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.updateContentProperty("123", "bad/key", "{}"));
         assertNull(lastPath.get());
     }
 
