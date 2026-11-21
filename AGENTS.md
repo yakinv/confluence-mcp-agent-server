@@ -4,7 +4,7 @@
 
 ## Технологический стек
 
-- Java 23 (JDK для сборки; целевой release — Java 21, `maven.compiler.release=21`)
+- Java 21 (сборка через `maven.compiler.release=21`)
 - Maven (fat-JAR через shade)
 - MCP SDK 2.2.0 (`io.modelcontextprotocol.sdk:mcp-core`)
 - Логирование: SLF4J + slf4j-simple (по умолчанию пишет в stderr)

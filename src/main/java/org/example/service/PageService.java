@@ -5,7 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceClient;
+import org.example.ConfluenceApiException;
+import org.example.model.ContentPropertyRecord;
 import org.example.model.CreatePageResult;
+
+import java.time.Instant;
 
 import java.io.IOException;
 import java.util.regex.Pattern;
@@ -16,6 +20,7 @@ public final class PageService {
     private final ConfluenceClient client;
     private final ObjectMapper mapper;
     private final String draftsParentId;
+    private final ContentPropertyService properties;
 
     /** Uses the server-controlled parent configured by CONFLUENCE_DRAFTS_PARENT_ID. */
     public PageService(ConfluenceClient client) {
@@ -29,6 +34,7 @@ public final class PageService {
 
     PageService(ConfluenceClient client, String draftsParentId, ObjectMapper mapper) {
         this.client = client;
+        this.properties = new ContentPropertyService(client);
         this.draftsParentId = draftsParentId == null || draftsParentId.isBlank()
                 ? null : draftsParentId.trim();
         this.mapper = mapper;
@@ -123,6 +129,26 @@ public final class PageService {
         }
         String updatedTitle = title == null ? currentTitle : title.trim();
         int nextVersion = currentVersion + 1;
+        ContentPropertyRecord managedDocument = readManagedDocumentProperty(pageId);
+        if (managedDocument != null) {
+            JsonNode metadata = managedDocument.value();
+            if (metadata.path("schemaVersion").asInt(-1) != 1) {
+                throw new IllegalStateException("Unsupported ai-document schemaVersion; refusing to update managed document");
+            }
+            String status = metadata.path("status").asText("");
+            if (!"draft".equals(status)) {
+                throw new IllegalStateException("Managed documents can be updated only in draft status; current status: " + status);
+            }
+            if (metadata.hasNonNull("pendingStatusEvent") || metadata.hasNonNull("pendingPublication")) {
+                throw new IllegalStateException("Managed document has a pending operation; recover it before updating");
+            }
+            int metadataVersion = metadata.path("currentPageVersion").asInt(0);
+            if (metadataVersion < 1 || metadataVersion != currentVersion) {
+                throw new IllegalStateException("Managed document version mismatch: metadata currentPageVersion="
+                        + metadataVersion + ", actual page version=" + currentVersion
+                        + ". Refusing update until the discrepancy is resolved.");
+            }
+        }
         String webui = current.path("_links").path("webui").asText("");
         String url = webui.isBlank() ? null : client.absoluteConfluenceUrl(webui);
 
@@ -148,8 +174,36 @@ public final class PageService {
         String returnedSpace = updated.path("space").path("key").asText(spaceKey);
         String returnedWebui = updated.path("_links").path("webui").asText(webui);
         String returnedUrl = returnedWebui.isBlank() ? url : client.absoluteConfluenceUrl(returnedWebui);
+        if (managedDocument != null) {
+            try {
+                ObjectNode updatedMetadata = (ObjectNode) managedDocument.value();
+                updatedMetadata.put("currentPageVersion", returnedVersion);
+                updatedMetadata.put("updatedAt", Instant.now().toString());
+                properties.update(pageId, managedDocument, updatedMetadata);
+            } catch (Exception e) {
+                throw new IOException("Page " + pageId + " was updated to version " + returnedVersion
+                        + ", but ai-document metadata could not be synchronized. Do not retry the page update; "
+                        + "reconcile currentPageVersion and updatedAt before further edits.", e);
+            }
+        }
         return new org.example.model.UpdatePageResult(true, false, pageId, returnedTitle,
                 returnedSpace, returnedVersion, returnedUrl, "Page updated successfully.");
+    }
+
+
+    /** Returns null for an ordinary page; malformed or inaccessible metadata fails closed. */
+    private ContentPropertyRecord readManagedDocumentProperty(String pageId)
+            throws IOException, InterruptedException {
+        try {
+            ContentPropertyRecord record = properties.get(pageId, "ai-document");
+            if (record.value() == null || !record.value().isObject()) {
+                throw new IOException("ai-document metadata is not a JSON object");
+            }
+            return record;
+        } catch (ConfluenceApiException e) {
+            if (e.statusCode() == 404) return null;
+            throw e;
+        }
     }
 
     private String requireDraftsParentId() {
