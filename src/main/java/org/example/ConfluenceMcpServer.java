@@ -53,13 +53,14 @@ public class ConfluenceMcpServer {
         DocumentCreationService documentCreationService = new DocumentCreationService(confluenceClient);
         server.addTool(withLogging("create_document", createCreateDocumentTool(documentCreationService)));
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
+        server.addTool(withLogging("get_document_metadata", createGetDocumentMetadataTool(documentCreationService)));
 
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
         // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, get_page_template, "
-                + "list_templates, create_page, create_document, update_page.");
+                + "list_templates, create_page, create_document, update_page, get_document_metadata.");
 
         // Сервер остаётся активным, пока MCP-клиент держит STDIO открытым.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -495,6 +496,37 @@ private static McpSchema.CallToolResult failure(Exception e) {
                         McpSchema.TextContent.builder("Confluence MCP error: " + message)
                                 .build()))
                 .isError(true)
+                .build();
+    }
+
+    private static McpServerFeatures.SyncToolSpecification createGetDocumentMetadataTool(
+            DocumentCreationService documentCreationService) {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "page_id", Map.of("type", "string", "description", "Числовой ID страницы Confluence")
+                ),
+                "required", List.of("page_id")
+        );
+
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("get_document_metadata", schema)
+                        .description("Читает метаданные управляемого документа, включая статус и информацию о незавершённых операциях. Возвращает JSON с полной информацией о состоянии документа. Для неуправляемых документов (без ai-document свойства) возвращает is_managed_document=false. При HTTP 401, 403, 429 и 5xx ошибках сохраняет исходные коды статусов.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        String pageId = getRequiredString(args, "page_id");
+
+                        // Читаем метаданные документа
+                        var metadata = documentCreationService.getDocumentMetadata(pageId);
+                        
+                        return success(mapper.writeValueAsString(metadata));
+                    } catch (Exception e) {
+                        return failure(e);
+                    }
+                })
                 .build();
     }
 }

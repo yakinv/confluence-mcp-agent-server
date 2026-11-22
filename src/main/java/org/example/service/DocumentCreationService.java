@@ -363,4 +363,241 @@ public final class DocumentCreationService {
                 spaceKey, null, null, templateId, templateVersion, null,
                 false, false, code, message, retryable, details);
     }
+    
+    /**
+     * Получает метаданные документа по ID страницы
+     */
+    public JsonNode getDocumentMetadata(String pageId) throws IOException, InterruptedException {
+        try {
+            // Сначала читаем саму страницу для проверки доступности (для HTTP 404 на странице)
+            String pageJson;
+            try {
+                pageJson = client.getPage(pageId);
+            } catch (ConfluenceApiException e) {
+                if (e.statusCode() == 404) {
+                    // HTTP 404 при чтении страницы означает, что страница не существует
+                    // Это должна быть ошибка, а не результат is_managed_document: false
+                    throw e;
+                }
+                // Для других HTTP ошибок (включая 401, 403, 429, 500 и т.д.) пробрасываем дальше
+                throw e;
+            }
+            
+            JsonNode page = mapper.readTree(pageJson);
+            int actualPageVersion = requiredPageVersion(page, "page");
+            
+            // Затем читаем свойство ai-document
+            ContentPropertyRecord documentProperty;
+            try {
+                documentProperty = properties.get(pageId, DOCUMENT_PROPERTY);
+            } catch (ConfluenceApiException e) {
+                if (e.statusCode() == 404) {
+                    // HTTP 404 при чтении свойства ai-document означает отсутствие метаданных
+                    // Это значит страница существует, но не является управляемым документом
+                    ObjectNode result = mapper.createObjectNode();
+                    result.put("page_id", pageId);
+                    result.put("is_managed_document", false);
+                    return result;
+                }
+                // Для других HTTP ошибок (включая 401, 403, 429, 500 и т.д.) пробрасываем дальше
+                throw e;
+            } catch (IOException e) {
+                // Если возникла ошибка при чтении свойства (например, некорректный JSON), 
+                // это должна быть ошибка, а не результат is_managed_document: false
+                throw e;
+            }
+            
+            // Валидация метаданных документа - если валидация проваливается, должно бросаться IOException
+            validateDocumentMetadata(documentProperty.value());
+            
+            // Создаем объект с информацией о состоянии документа согласно контракту v1
+            ObjectNode result = mapper.createObjectNode();
+            result.put("page_id", pageId);
+            result.set("document_metadata", documentProperty.value());
+            
+            // Проверяем наличие незавершенных операций и валидируем их типы
+            JsonNode pendingStatusEvent = documentProperty.value().get("pendingStatusEvent");
+            JsonNode pendingPublication = documentProperty.value().get("pendingPublication");
+            
+            if (pendingStatusEvent != null) {
+                // Проверяем, что значение является JSON объектом
+                if (!pendingStatusEvent.isObject()) {
+                    throw new IOException("Invalid document metadata: pendingStatusEvent must be a JSON object");
+                }
+                result.set("pending_status_event", pendingStatusEvent);
+            }
+            
+            if (pendingPublication != null) {
+                // Проверяем, что значение является JSON объектом
+                if (!pendingPublication.isObject()) {
+                    throw new IOException("Invalid document metadata: pendingPublication must be a JSON object");
+                }
+                result.set("pending_publication", pendingPublication);
+            }
+            
+            // Проверяем согласованность версий
+            JsonNode currentPageVersion = documentProperty.value().get("currentPageVersion");
+            boolean versionConsistent = false;
+            if (currentPageVersion != null && currentPageVersion.isInt()) {
+                int metadataPageVersion = currentPageVersion.intValue();
+                versionConsistent = metadataPageVersion == actualPageVersion;
+            }
+            
+            result.put("version_consistent", versionConsistent);
+            
+            // Проверяем статус документа
+            JsonNode status = documentProperty.value().get("status");
+            if (status != null && !status.isNull()) {
+                result.put("status", status.asText());
+            } else {
+                result.putNull("status");
+            }
+            
+            // Обязательно возвращаем is_managed_document=true для управляемых документов
+            result.put("is_managed_document", true);
+            
+            return result;
+        } catch (ConfluenceApiException e) {
+            // Все ConfluenceApiException пробрасываются без преобразования, независимо от HTTP-кода
+            throw e;
+        } catch (IOException e) {
+            // Для других IOException пробрасываем дальше
+            throw e;
+        }
+    }
+
+    /**
+     * Вспомогательный метод для тестирования - возвращает клиент для доступа к createdProperties
+     */
+    public ConfluenceClient getClient() {
+        return client;
+    }
+
+    /**
+     * Валидирует метаданные документа согласно контракту v1
+     */
+    private void validateDocumentMetadata(JsonNode metadata) throws IOException {
+        if (metadata == null || !metadata.isObject()) {
+            throw new IOException("Invalid document metadata: must be a JSON object");
+        }
+        
+        // Проверка schemaVersion - должно быть JSON-целым числом, значение строго равно 1
+        JsonNode schemaVersion = metadata.get("schemaVersion");
+        if (schemaVersion == null) {
+            throw new IOException("Invalid document metadata: schemaVersion is missing");
+        }
+        
+        // Строгая проверка типа - schemaVersion должен быть целочисленным значением, а не строкой
+        // Проверяем, что значение является числом без строки
+        if (!schemaVersion.isIntegralNumber()) {
+            throw new IOException("Invalid document metadata: schemaVersion must be an integer");
+        }
+        int schemaVersionValue = schemaVersion.intValue();
+        if (schemaVersionValue != 1) {
+            throw new IOException("Unsupported schema version: " + schemaVersion.asText());
+        }
+        
+        // Проверка обязательных полей
+        JsonNode documentType = metadata.get("documentType");
+        if (documentType == null || !documentType.isTextual() || documentType.asText().isEmpty()) {
+            throw new IOException("Invalid document metadata: documentType is missing, not a string or empty");
+        }
+        
+        // Проверка формата documentType по шаблону [a-z0-9]+(?:-[a-z0-9]+)*
+        if (!TEMPLATE_TYPE.matcher(documentType.asText()).matches()) {
+            throw new IOException("Invalid document metadata: documentType must match pattern [a-z0-9]+(?:-[a-z0-9]+)*");
+        }
+        
+        JsonNode status = metadata.get("status");
+        if (status == null) {
+            throw new IOException("Invalid document metadata: status is missing");
+        }
+        
+        // Проверка типа поля status
+        if (!status.isTextual()) {
+            throw new IOException("Invalid document metadata: status must be a string");
+        }
+        
+        // Спецификация требует, чтобы archived был запрещён
+        if ("archived".equals(status.asText())) {
+            throw new IOException("Invalid document metadata: status 'archived' is not supported");
+        }
+        
+        // Проверка допустимых значений статуса (по спецификации) - исключаем archived
+        String[] validStatuses = {"draft", "review", "approved", "published", "rejected"};
+        boolean isValidStatus = false;
+        for (String valid : validStatuses) {
+            if (valid.equals(status.asText())) {
+                isValidStatus = true;
+                break;
+            }
+        }
+        if (!isValidStatus && !status.isNull()) {
+            throw new IOException("Invalid document metadata: status '" + status.asText() + "' is not supported");
+        }
+        
+        JsonNode templatePageId = metadata.get("templatePageId");
+        if (templatePageId == null || !templatePageId.isTextual() || templatePageId.asText().isEmpty()) {
+            throw new IOException("Invalid document metadata: templatePageId is missing, not a string or empty");
+        }
+        
+        // Проверка что templatePageId содержит только цифры
+        if (!templatePageId.asText().matches("\\d+")) {
+            throw new IOException("Invalid document metadata: templatePageId must contain only digits");
+        }
+        
+        // Проверка templatePageVersion - должно быть JSON-целым числом, значение больше нуля
+        JsonNode templatePageVersion = metadata.get("templatePageVersion");
+        if (templatePageVersion == null) {
+            throw new IOException("Invalid document metadata: templatePageVersion is missing");
+        }
+        
+        // Строгая проверка типа - templatePageVersion должен быть целочисленным значением, а не строкой
+        if (!templatePageVersion.isIntegralNumber()) {
+            throw new IOException("Invalid document metadata: templatePageVersion must be an integer");
+        }
+        int templatePageVersionValue = templatePageVersion.intValue();
+        if (templatePageVersionValue < 1) {
+            throw new IOException("Invalid document metadata: templatePageVersion must be positive");
+        }
+        
+        // Проверка currentPageVersion - должно быть JSON-целым числом, значение больше нуля
+        JsonNode currentPageVersion = metadata.get("currentPageVersion");
+        if (currentPageVersion == null) {
+            throw new IOException("Invalid document metadata: currentPageVersion is missing");
+        }
+        
+        // Строгая проверка типа - currentPageVersion должен быть целочисленным значением, а не строкой
+        if (!currentPageVersion.isIntegralNumber()) {
+            throw new IOException("Invalid document metadata: currentPageVersion must be an integer");
+        }
+        int currentPageVersionValue = currentPageVersion.intValue();
+        if (currentPageVersionValue < 1) {
+            throw new IOException("Invalid document metadata: currentPageVersion must be positive");
+        }
+        
+        // Проверка дат
+        JsonNode createdAt = metadata.get("createdAt");
+        if (createdAt == null || !createdAt.isTextual()) {
+            throw new IOException("Invalid document metadata: createdAt is missing or not a string");
+        }
+        
+        JsonNode updatedAt = metadata.get("updatedAt");
+        if (updatedAt == null || !updatedAt.isTextual()) {
+            throw new IOException("Invalid document metadata: updatedAt is missing or not a string");
+        }
+        
+        // Проверка корректности дат через Instant.parse
+        try {
+            Instant.parse(createdAt.asText());
+        } catch (Exception e) {
+            throw new IOException("Invalid document metadata: createdAt is not a valid ISO-8601 date", e);
+        }
+        
+        try {
+            Instant.parse(updatedAt.asText());
+        } catch (Exception e) {
+            throw new IOException("Invalid document metadata: updatedAt is not a valid ISO-8601 date", e);
+        }
+    }
 }
