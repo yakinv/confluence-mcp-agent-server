@@ -474,6 +474,22 @@ public final class DocumentCreationService {
     }
 
     /**
+     * Требует, чтобы узел был целым JSON-числом (не строкой и не дробным),
+     * помещающимся в диапазон int; возвращает его значение.
+     */
+    private static int requireIntInRange(JsonNode node, String field) throws IOException {
+        // Дробные типы (double/float/decimal) отклоняются даже при целом значении, например 1.0
+        if (!node.isIntegralNumber() || node.isFloatingPointNumber()) {
+            throw new IOException("Invalid document metadata: " + field + " must be an integer");
+        }
+        if (!node.canConvertToInt()) {
+            throw new IOException("Invalid document metadata: " + field
+                    + " does not fit in a 32-bit signed integer");
+        }
+        return node.intValue();
+    }
+
+    /**
      * Валидирует метаданные документа согласно контракту v1
      */
     private void validateDocumentMetadata(JsonNode metadata) throws IOException {
@@ -488,13 +504,10 @@ public final class DocumentCreationService {
         }
         
         // Строгая проверка типа - schemaVersion должен быть целочисленным значением, а не строкой
-        // Проверяем, что значение является числом без строки
-        if (!schemaVersion.isIntegralNumber()) {
-            throw new IOException("Invalid document metadata: schemaVersion must be an integer");
-        }
-        int schemaVersionValue = schemaVersion.intValue();
+        // Проверяем, что значение является числом без строки и помещается в int (защита от переполнения)
+        int schemaVersionValue = requireIntInRange(schemaVersion, "schemaVersion");
         if (schemaVersionValue != 1) {
-            throw new IOException("Unsupported schema version: " + schemaVersion.asText());
+            throw new IOException("Invalid document metadata: unsupported schemaVersion value: " + schemaVersion.asText());
         }
         
         // Проверка обязательных полей
@@ -553,10 +566,8 @@ public final class DocumentCreationService {
         }
         
         // Строгая проверка типа - templatePageVersion должен быть целочисленным значением, а не строкой
-        if (!templatePageVersion.isIntegralNumber()) {
-            throw new IOException("Invalid document metadata: templatePageVersion must be an integer");
-        }
-        int templatePageVersionValue = templatePageVersion.intValue();
+        // и помещаться в диапазон int (защита от переполнения)
+        int templatePageVersionValue = requireIntInRange(templatePageVersion, "templatePageVersion");
         if (templatePageVersionValue < 1) {
             throw new IOException("Invalid document metadata: templatePageVersion must be positive");
         }
@@ -568,10 +579,8 @@ public final class DocumentCreationService {
         }
         
         // Строгая проверка типа - currentPageVersion должен быть целочисленным значением, а не строкой
-        if (!currentPageVersion.isIntegralNumber()) {
-            throw new IOException("Invalid document metadata: currentPageVersion must be an integer");
-        }
-        int currentPageVersionValue = currentPageVersion.intValue();
+        // и помещаться в диапазон int (защита от переполнения)
+        int currentPageVersionValue = requireIntInRange(currentPageVersion, "currentPageVersion");
         if (currentPageVersionValue < 1) {
             throw new IOException("Invalid document metadata: currentPageVersion must be positive");
         }

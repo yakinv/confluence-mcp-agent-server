@@ -143,6 +143,112 @@ class DocumentCreationServiceGetMetadataTest {
         assertTrue(exception.getMessage().contains("currentPageVersion"));
     }
 
+    @Test
+    void getDocumentMetadataRejectsSchemaVersionTwo() throws Exception {
+        assertNumericFieldRejected("schemaVersion", 2);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsStringSchemaVersion() throws Exception {
+        assertNumericFieldRejected("schemaVersion", "1");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsFractionalSchemaVersion() throws Exception {
+        assertNumericFieldRejected("schemaVersion", 1.5);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsIntegralDoubleSchemaVersion() throws Exception {
+        // 1.0 — дробный тип, должен отклоняться даже при целом значении
+        assertNumericFieldRejected("schemaVersion", 1.0);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsSchemaVersionAboveIntegerMaxValue() throws Exception {
+        // 4294967297 = 2^32 + 1; при усечении через intValue() получается 1.
+        assertNumericFieldRejected("schemaVersion", 4294967297L);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsSchemaVersionBelowIntegerMinValue() throws Exception {
+        // -2147483649 = Integer.MIN_VALUE - 1; при усечении intValue() даёт Integer.MAX_VALUE
+        assertNumericFieldRejected("schemaVersion", -2147483649L);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsZeroTemplatePageVersion() throws Exception {
+        assertNumericFieldRejected("templatePageVersion", 0);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsNegativeTemplatePageVersion() throws Exception {
+        assertNumericFieldRejected("templatePageVersion", -5);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsZeroCurrentPageVersion() throws Exception {
+        assertNumericFieldRejected("currentPageVersion", 0);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsNegativeCurrentPageVersion() throws Exception {
+        assertNumericFieldRejected("currentPageVersion", -5);
+    }
+
+    @Test
+    void getDocumentMetadataAcceptsCurrentPageVersionAtIntegerMaxValue()
+            throws Exception {
+        // Граничное значение диапазона int должно приниматься, а не отклоняться как переполнение
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        metadata.put("currentPageVersion", Integer.MAX_VALUE);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        DocumentCreationService service =
+                new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+        assertEquals(
+            Integer.MAX_VALUE,
+            result.path("document_metadata")
+                  .path("currentPageVersion").asInt()
+        );
+    }
+
+    private static void assertNumericFieldRejected(String field, Object value)
+            throws Exception {
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        if (value instanceof String text) {
+            metadata.put(field, text);
+        } else if (value instanceof Double number) {
+            metadata.put(field, number);
+        } else if (value instanceof Long number) {
+            metadata.put(field, number);
+        } else {
+            metadata.put(field, (Integer) value);
+        }
+
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        DocumentCreationService service =
+                new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(
+                IOException.class,
+                () -> service.getDocumentMetadata(PAGE_ID)
+        );
+
+        assertTrue(exception.getMessage().contains(field));
+    }
+
     private static void assertPropertyHttpError(int statusCode) throws IOException {
         FakeClient client = new FakeClient();
         client.addPage(PAGE_ID, 7);
