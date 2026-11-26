@@ -306,9 +306,26 @@ public final class DocumentCreationService {
     }
 
     private static int requiredPageVersion(JsonNode page, String description) throws IOException {
-        int version = page.path("version").path("number").asInt(0);
-        if (version < 1) throw new IOException("Confluence response is missing the " + description + " page version");
-        return version;
+        JsonNode version = page.path("version").path("number");
+        if (version == null || version.isMissingNode() || version.isNull()) {
+            throw new IOException("Confluence response is missing the " + description + " page version");
+        }
+        // Только JSON-целое: строки, дробные и плавающие числа (включая 1.0) отклоняются,
+        // иначе asInt() усек бы их до целого и пропустил некорректную версию
+        if (!version.isIntegralNumber() || version.isFloatingPointNumber()) {
+            throw new IOException("Confluence response contains an invalid " + description
+                    + " page version: expected a JSON integer, got " + version.asText());
+        }
+        // Защита от переполнения: значение вне диапазона int не должно усекаться intValue()/asInt()
+        if (!version.canConvertToInt()) {
+            throw new IOException("Confluence response contains an out-of-range " + description
+                    + " page version: " + version.asText());
+        }
+        int number = version.intValue();
+        if (number < 1) {
+            throw new IOException("The " + description + " page version must be positive, got " + number);
+        }
+        return number;
     }
 
     private String requireDraftsParentId() {

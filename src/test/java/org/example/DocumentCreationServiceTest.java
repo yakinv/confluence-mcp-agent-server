@@ -6,6 +6,7 @@ import org.example.config.ConfluenceConfig;
 import org.example.service.DocumentCreationService;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -57,7 +58,7 @@ class DocumentCreationServiceTest {
     @Test
     void refusesToCreateWhenTemplateVersionHasChanged() throws Exception {
         FakeClient client = new FakeClient();
-        client.templateVersion = 8;
+        client.templateVersionJson = "8";
         var result = service(client).createDocument(
                 "Function description", "917507", 7, "<p>Prepared content</p>", false);
 
@@ -168,6 +169,93 @@ class DocumentCreationServiceTest {
         assertEquals(0, client.pageCreateCount);
     }
 
+    @Test
+    void acceptsValidPositiveTemplatePageVersion() throws Exception {
+        // По умолчанию шаблон возвращает version.number = 7 — корректная положительная версия принимается
+        FakeClient client = new FakeClient();
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", true);
+
+        assertTrue(result.valid());
+    }
+
+    @Test
+    void acceptsTemplatePageVersionAtIntegerMaxValue() throws Exception {
+        // Граничное значение диапазона int должно приниматься, а не отклоняться как переполнение
+        FakeClient client = new FakeClient();
+        client.templateVersionJson = "2147483647";
+        var result = service(client).createDocument(
+                "Function description", "917507", Integer.MAX_VALUE, "<p>Prepared content</p>", true);
+
+        assertTrue(result.valid());
+    }
+
+    @Test
+    void rejectsTemplatePageVersionWhenMissing() {
+        // null — в ответе нет блока version вовсе
+        assertInvalidTemplatePageVersionRejected(null);
+    }
+
+    @Test
+    void rejectsNullTemplatePageVersion() {
+        assertInvalidTemplatePageVersionRejected("null");
+    }
+
+    @Test
+    void rejectsStringTemplatePageVersion() {
+        // Строка "7" не должна неявно конвертироваться в 7
+        assertInvalidTemplatePageVersionRejected("\"7\"");
+    }
+
+    @Test
+    void rejectsFractionalTemplatePageVersion() {
+        // Дробное число: asInt(0) усекло бы его до 7 и пропустило бы версию
+        assertInvalidTemplatePageVersionRejected("7.5");
+    }
+
+    @Test
+    void rejectsWholeFloatingPointTemplatePageVersion() {
+        // 7.0 — плавающий тип, должен отклоняться даже при целом значении
+        assertInvalidTemplatePageVersionRejected("7.0");
+    }
+
+    @Test
+    void rejectsZeroTemplatePageVersion() {
+        assertInvalidTemplatePageVersionRejected("0");
+    }
+
+    @Test
+    void rejectsNegativeTemplatePageVersion() {
+        assertInvalidTemplatePageVersionRejected("-3");
+    }
+
+    @Test
+    void rejectsTemplatePageVersionAboveIntegerMaxValue() {
+        // 2147483648 = Integer.MAX_VALUE + 1: помещается в long, но не в int; asInt()/intValue() усекли бы его
+        assertInvalidTemplatePageVersionRejected("2147483648");
+    }
+
+    @Test
+    void rejectsTemplatePageVersionBelowIntegerMinValue() {
+        // -2147483649 = Integer.MIN_VALUE - 1: усечение intValue() дало бы положительное значение
+        assertInvalidTemplatePageVersionRejected("-2147483649");
+    }
+
+    @Test
+    void rejectsHugeBigIntegerTemplatePageVersion() {
+        // 2^64 + 1: не помещается даже в long (BigIntegerNode); asInt(0) усекло бы его до 1
+        assertInvalidTemplatePageVersionRejected("18446744073709551617");
+    }
+
+    private static void assertInvalidTemplatePageVersionRejected(String templateVersionJson) {
+        FakeClient client = new FakeClient();
+        client.templateVersionJson = templateVersionJson;
+        IOException exception = assertThrows(IOException.class, () -> service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false));
+
+        assertTrue(exception.getMessage().contains("template"));
+    }
+
     private static String templateMetadataWithSchemaVersion(String schemaVersion) {
         return "{\"schemaVersion\":" + schemaVersion
                 + ",\"templateType\":\"function-description\","
@@ -195,7 +283,8 @@ class DocumentCreationServiceTest {
     }
 
     private static final class FakeClient extends ConfluenceClient {
-        private int templateVersion = 7;
+        // Сырое JSON-значение version.number шаблона; null — блок version отсутствует в ответе
+        private String templateVersionJson = "7";
         private String templateMetadataValue = "{\"schemaVersion\":1,"
                 + "\"templateType\":\"function-description\","
                 + "\"description\":\"Function specification\",\"active\":true}";
@@ -215,8 +304,11 @@ class DocumentCreationServiceTest {
         @Override
         public String getPage(String pageId) throws java.io.IOException {
             if ("917507".equals(pageId)) {
-                return "{\"id\":\"917507\",\"type\":\"page\",\"version\":{\"number\":"
-                        + templateVersion + "}}";
+                if (templateVersionJson == null) {
+                    return "{\"id\":\"917507\",\"type\":\"page\"}";
+                }
+                return "{\"id\":\"917507\",\"type\":\"page\",\"version\":{\"number\":" 
+                        + templateVersionJson + "}}";
             }
             if ("917505".equals(pageId)) {
                 return "{\"id\":\"917505\",\"type\":\"page\",\"space\":{\"key\":\"SPC\"},\"version\":{\"number\":2}}";

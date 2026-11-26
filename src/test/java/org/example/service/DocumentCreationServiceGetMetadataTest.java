@@ -220,6 +220,78 @@ class DocumentCreationServiceGetMetadataTest {
         );
     }
 
+    @Test
+    void getDocumentMetadataRejectsMissingPageVersion() {
+        // null — в ответе нет блока version вовсе
+        assertInvalidPageVersionRejected(null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsNullPageVersion() {
+        assertInvalidPageVersionRejected("null");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsStringPageVersion() {
+        // Строка "7" не должна неявно конвертироваться в 7
+        assertInvalidPageVersionRejected("\"7\"");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsFractionalPageVersion() {
+        // Дробное число: asInt(0) усекло бы его до 7 и пропустило бы версию
+        assertInvalidPageVersionRejected("7.5");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsWholeFloatingPointPageVersion() {
+        // 7.0 — плавающий тип, должен отклоняться даже при целом значении
+        assertInvalidPageVersionRejected("7.0");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsZeroPageVersion() {
+        assertInvalidPageVersionRejected("0");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsNegativePageVersion() {
+        assertInvalidPageVersionRejected("-3");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPageVersionAboveIntegerMaxValue() {
+        // 2147483648 = Integer.MAX_VALUE + 1: помещается в long, но не в int; asInt()/intValue() усекли бы его
+        assertInvalidPageVersionRejected("2147483648");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPageVersionBelowIntegerMinValue() {
+        // -2147483649 = Integer.MIN_VALUE - 1: усечение intValue() дало бы положительное значение
+        assertInvalidPageVersionRejected("-2147483649");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsHugeBigIntegerPageVersion() {
+        // 2^64 + 1: не помещается даже в long (BigIntegerNode); asInt(0) усекло бы его до 1
+        assertInvalidPageVersionRejected("18446744073709551617");
+    }
+
+    private static void assertInvalidPageVersionRejected(String versionJson) {
+        FakeClient client = new FakeClient();
+        client.addRawPage(PAGE_ID, versionJson);
+
+        DocumentCreationService service =
+                new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(
+                IOException.class,
+                () -> service.getDocumentMetadata(PAGE_ID)
+        );
+
+        assertTrue(exception.getMessage().contains("page"));
+    }
+
     private static void assertNumericFieldRejected(String field, Object value)
             throws Exception {
         FakeClient client = new FakeClient();
@@ -309,7 +381,14 @@ class DocumentCreationServiceGetMetadataTest {
             pages.put(pageId, version);
         }
 
+        void addRawPage(String pageId, String versionJson) {
+            // Сырое JSON-значение version.number (строка, дробное, огромное целое); null — блока version нет вовсе.
+            rawPageVersions.put(pageId, versionJson);
+        }
+
         private final Map<String, Integer> pages = new HashMap<>();
+
+        private final Map<String, String> rawPageVersions = new HashMap<>();
 
         void addProperty(String pageId, String key, JsonNode value)
                 throws IOException {
@@ -335,12 +414,19 @@ class DocumentCreationServiceGetMetadataTest {
                 throw new ConfluenceApiException(pageErrorStatus);
             }
 
-            int version = pages.getOrDefault(pageId, 1);
-
             ObjectNode page = MAPPER.createObjectNode();
             page.put("id", pageId);
             page.put("type", "page");
-            page.putObject("version").put("number", version);
+            if (rawPageVersions.containsKey(pageId)) {
+                String rawVersion = rawPageVersions.get(pageId);
+                if (rawVersion != null) {
+                    page.putObject("version")
+                            .set("number", MAPPER.readTree(rawVersion));
+                }
+            } else {
+                int version = pages.getOrDefault(pageId, 1);
+                page.putObject("version").put("number", version);
+            }
             page.putObject("space").put("key", "TEST");
 
             return page.toString();
