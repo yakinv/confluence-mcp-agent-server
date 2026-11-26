@@ -292,7 +292,14 @@ public final class DocumentCreationService {
         JsonNode type = value.get("templateType");
         JsonNode description = value.get("description");
         JsonNode active = value.get("active");
-        return schema != null && schema.isIntegralNumber() && schema.intValue() == 1
+        // Только JSON-целое (не строка и не дробное, включая 1.0), помещающееся в 32-битный int:
+        // без canConvertToInt() переполненное значение могло усекаться intValue() до 1
+        boolean validSchema = schema != null
+                && schema.isIntegralNumber()
+                && !schema.isFloatingPointNumber()
+                && schema.canConvertToInt()
+                && schema.intValue() == 1;
+        return validSchema
                 && type != null && type.isTextual() && TEMPLATE_TYPE.matcher(type.textValue()).matches()
                 && description != null && description.isTextual() && !description.textValue().isBlank()
                 && active != null && active.isBoolean();

@@ -82,6 +82,99 @@ class DocumentCreationServiceTest {
     }
 
     @Test
+    void rejectsTemplateWithMissingSchemaVersion() throws Exception {
+        FakeClient client = new FakeClient();
+        client.templateMetadataValue = "{\"templateType\":\"function-description\","
+                + "\"description\":\"Function specification\",\"active\":true}";
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("INVALID_TEMPLATE_METADATA", result.error_code());
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
+    void rejectsTemplateWithStringSchemaVersion() throws Exception {
+        FakeClient client = new FakeClient();
+        client.templateMetadataValue = templateMetadataWithSchemaVersion("\"1\"");
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("INVALID_TEMPLATE_METADATA", result.error_code());
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
+    void rejectsTemplateWithFractionalSchemaVersion() throws Exception {
+        FakeClient client = new FakeClient();
+        client.templateMetadataValue = templateMetadataWithSchemaVersion("1.5");
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("INVALID_TEMPLATE_METADATA", result.error_code());
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
+    void rejectsTemplateWithWholeFloatingPointSchemaVersion() throws Exception {
+        FakeClient client = new FakeClient();
+        client.templateMetadataValue = templateMetadataWithSchemaVersion("1.0");
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("INVALID_TEMPLATE_METADATA", result.error_code());
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
+    void rejectsTemplateWithUnsupportedSchemaVersion() throws Exception {
+        FakeClient client = new FakeClient();
+        client.templateMetadataValue = templateMetadataWithSchemaVersion("2");
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("INVALID_TEMPLATE_METADATA", result.error_code());
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
+    void rejectsTemplateWithOverflowingSchemaVersion() throws Exception {
+        FakeClient client = new FakeClient();
+        // 2^32 + 1: помещается в long, но не в int; intValue() усечёт его до 1
+        client.templateMetadataValue = templateMetadataWithSchemaVersion("4294967297");
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("INVALID_TEMPLATE_METADATA", result.error_code());
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
+    void rejectsTemplateWithHugeSchemaVersion() throws Exception {
+        FakeClient client = new FakeClient();
+        // 2^64 + 1: не помещается даже в long (BigInteger); intValue() усечёт его до 1
+        client.templateMetadataValue = templateMetadataWithSchemaVersion("18446744073709551617");
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("INVALID_TEMPLATE_METADATA", result.error_code());
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    private static String templateMetadataWithSchemaVersion(String schemaVersion) {
+        return "{\"schemaVersion\":" + schemaVersion
+                + ",\"templateType\":\"function-description\","
+                + "\"description\":\"Function specification\",\"active\":true}";
+    }
+
+    @Test
     void leavesPendingEventWhenInitialHistoryWriteFails() throws Exception {
         FakeClient client = new FakeClient();
         client.failHistoryProperty = true;
@@ -103,6 +196,9 @@ class DocumentCreationServiceTest {
 
     private static final class FakeClient extends ConfluenceClient {
         private int templateVersion = 7;
+        private String templateMetadataValue = "{\"schemaVersion\":1,"
+                + "\"templateType\":\"function-description\","
+                + "\"description\":\"Function specification\",\"active\":true}";
         private int pageCreateCount;
         private String createdParentId;
         private String createdSpaceKey;
@@ -131,8 +227,7 @@ class DocumentCreationServiceTest {
         @Override
         public String getContentProperty(String pageId, String propertyKey) throws java.io.IOException {
             if ("917507".equals(pageId) && "ai-document-template".equals(propertyKey)) {
-                return propertyJson("101", propertyKey, 3,
-                        "{\"schemaVersion\":1,\"templateType\":\"function-description\",\"description\":\"Function specification\",\"active\":true}");
+                return propertyJson("101", propertyKey, 3, templateMetadataValue);
             }
             JsonNode created = createdProperties.get(propertyKey);
             if ("456".equals(pageId) && "ai-document".equals(propertyKey) && created != null) {
