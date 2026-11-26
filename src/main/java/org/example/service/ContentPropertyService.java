@@ -2,11 +2,15 @@ package org.example.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.BigIntegerNode;
+import com.fasterxml.jackson.databind.node.IntNode;
+import com.fasterxml.jackson.databind.node.LongNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceClient;
 import org.example.model.ContentPropertyRecord;
 
 import java.io.IOException;
+import java.math.BigInteger;
 
 /** Reads and writes Confluence Content Properties with explicit optimistic locking. */
 public final class ContentPropertyService {
@@ -78,18 +82,62 @@ public final class ContentPropertyService {
         if (root == null || !root.isObject()) {
             throw new IOException("Confluence returned an invalid Content Property object");
         }
-        String id = root.path("id").asText("");
-        String key = root.path("key").asText("");
-        int version = root.path("version").path("number").asInt(0);
-        JsonNode value = root.get("value");
-        if (!expectedKey.equals(key)) {
-            throw new IOException("Confluence returned a Content Property with an unexpected key");
+
+        JsonNode idNode = root.get("id");
+        if (!isNonBlankText(idNode)) {
+            throw new IOException("Confluence response is missing a non-blank Content Property id");
         }
+        String id = idNode.asText();
+
+        JsonNode keyNode = root.get("key");
+        if (!isNonBlankText(keyNode)) {
+            throw new IOException("Confluence response is missing a non-blank Content Property key");
+        }
+        String key = keyNode.asText();
+        if (!expectedKey.equals(key)) {
+            throw new IOException("Confluence returned a Content Property with an unexpected key: " + key);
+        }
+
+        JsonNode value = root.get("value");
+        if (value == null || !value.isObject()) {
+            throw new IOException("Confluence response is missing a Content Property value object");
+        }
+
+        int version = readVersionNumber(root.path("version").path("number"));
+
         try {
             return new ContentPropertyRecord(id, key, version, value);
         } catch (IllegalArgumentException e) {
             throw new IOException("Confluence returned incomplete Content Property metadata", e);
         }
+    }
+
+    private static boolean isNonBlankText(JsonNode node) {
+        return node != null && node.isTextual() && !node.asText().isBlank();
+    }
+
+    /** Accepts only integral JSON numbers that fit in an int and are positive. */
+    private static int readVersionNumber(JsonNode versionNode) throws IOException {
+        BigInteger number;
+        if (versionNode instanceof IntNode) {
+            number = BigInteger.valueOf(((IntNode) versionNode).longValue());
+        } else if (versionNode instanceof LongNode) {
+            number = BigInteger.valueOf(((LongNode) versionNode).longValue());
+        } else if (versionNode instanceof BigIntegerNode) {
+            number = ((BigIntegerNode) versionNode).bigIntegerValue();
+        } else {
+            throw new IOException("Confluence returned a non-integer Content Property version number: " + versionNode);
+        }
+        if (number.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0
+                || number.compareTo(BigInteger.valueOf(Integer.MIN_VALUE)) < 0) {
+            throw new IOException(
+                    "Confluence returned a Content Property version number that does not fit in an int: " + number);
+        }
+        int value = number.intValue();
+        if (value < 1) {
+            throw new IOException("Confluence returned a non-positive Content Property version number: " + value);
+        }
+        return value;
     }
 
     private JsonNode parse(String json, String description) throws IOException {

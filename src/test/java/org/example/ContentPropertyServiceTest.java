@@ -76,6 +76,123 @@ class ContentPropertyServiceTest {
     }
 
     @Test
+    void rejectsResponseWithoutId() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"key\":\"ai-document\",\"value\":{},\"version\":{\"number\":1}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsResponseWithEmptyId() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"\",\"key\":\"ai-document\",\"value\":{},\"version\":{\"number\":1}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsResponseWithBlankId() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"   \",\"key\":\"ai-document\",\"value\":{},\"version\":{\"number\":1}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsResponseWithBlankKey() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"321\",\"key\":\" \",\"value\":{},\"version\":{\"number\":1}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsResponseWithoutKey() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"321\",\"value\":{},\"version\":{\"number\":1}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsResponseWithMismatchedKey() {
+        TestClient client = new TestClient();
+        client.getResponse = propertyJson("321", "other-key", 1, "{}");
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsResponseWithoutValue() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"321\",\"key\":\"ai-document\",\"version\":{\"number\":1}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsResponseWithNonObjectValue() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"321\",\"key\":\"ai-document\","
+                + "\"value\":[1,2],\"version\":{\"number\":1}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsResponseWithoutVersionNumber() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"321\",\"key\":\"ai-document\",\"value\":{},\"version\":{}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsNullVersionNumber() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"321\",\"key\":\"ai-document\","
+                + "\"value\":{},\"version\":{\"number\":null}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsStringVersionNumber() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"321\",\"key\":\"ai-document\","
+                + "\"value\":{},\"version\":{\"number\":\"4\"}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsFractionalVersionNumber() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"321\",\"key\":\"ai-document\","
+                + "\"value\":{},\"version\":{\"number\":4.5}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsNegativeVersionNumber() {
+        TestClient client = new TestClient();
+        client.getResponse = propertyJson("321", "ai-document", -1, "{}");
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
+    void rejectsVersionNumberOverflowingInt() {
+        TestClient client = new TestClient();
+        client.getResponse = "{\"id\":\"321\",\"key\":\"ai-document\","
+                + "\"value\":{},\"version\":{\"number\":99999999999}}";
+        assertThrows(IOException.class,
+                () -> new ContentPropertyService(client).get("123", "ai-document"));
+    }
+
+    @Test
     void rejectsNonObjectPropertyValuesBeforeHttpCall() throws Exception {
         TestClient client = new TestClient();
         JsonNode invalid = MAPPER.readTree("[1,2,3]");
