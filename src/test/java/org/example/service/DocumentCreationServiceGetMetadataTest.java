@@ -410,6 +410,9 @@ class DocumentCreationServiceGetMetadataTest {
         JsonNode result = service.getDocumentMetadata(PAGE_ID);
 
         assertTrue(result.path("is_managed_document").asBoolean());
+        // §7: история существует, непуста и все проверки пройдены — history_consistent=true
+        assertTrue(result.path("history_consistent").asBoolean(false));
+        assertFalse(result.has("diagnostics"));
     }
 
     @Test
@@ -445,6 +448,9 @@ class DocumentCreationServiceGetMetadataTest {
         JsonNode result = service.getDocumentMetadata(PAGE_ID);
 
         assertTrue(result.path("is_managed_document").asBoolean());
+        // §7: история существует, непуста и все проверки пройдены — history_consistent=true
+        assertTrue(result.path("history_consistent").asBoolean(false));
+        assertFalse(result.has("diagnostics"));
     }
 
     @Test
@@ -465,8 +471,9 @@ class DocumentCreationServiceGetMetadataTest {
     }
 
     @Test
-    void getDocumentMetadataRejectsPendingEventIdMissingFromHistory() throws Exception {
-        // eventId pending-события отсутствует в истории — диагностическая ошибка (§6.1, §7)
+    void getDocumentMetadataReportsPendingEventIdMissingFromHistory() throws Exception {
+        // §7: eventId pending-события отсутствует в истории — незавершённый переход,
+        // обычный успешный ответ со структурированной диагностикой (§6.1)
         FakeClient client = new FakeClient();
         client.addPage(PAGE_ID, 7);
         client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
@@ -477,8 +484,9 @@ class DocumentCreationServiceGetMetadataTest {
 
         DocumentCreationService service = new DocumentCreationService(client, "917505");
 
-        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
-        assertTrue(exception.getMessage().contains("eventId"));
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertPendingEventDiagnostic(result);
     }
 
     @Test
@@ -501,11 +509,14 @@ class DocumentCreationServiceGetMetadataTest {
         JsonNode result = service.getDocumentMetadata(PAGE_ID);
 
         assertTrue(result.path("is_managed_document").asBoolean());
+        // Пустая история — оснований для вывода о согласованности нет, поле опускается (§7)
+        assertFalse(result.has("history_consistent"));
     }
 
     @Test
-    void getDocumentMetadataRejectsPendingEventWithEmptyHistory() throws Exception {
-        // pendingStatusEvent есть, но 'events' пуст — eventId не может быть в истории, ошибка
+    void getDocumentMetadataReportsPendingEventWithEmptyHistory() throws Exception {
+        // §7: pendingStatusEvent есть, но 'events' пуст — eventId не может быть в истории,
+        // незавершённый переход отчитывается диагностикой (§6.1)
         FakeClient client = new FakeClient();
         client.addPage(PAGE_ID, 7);
         client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
@@ -517,21 +528,24 @@ class DocumentCreationServiceGetMetadataTest {
 
         DocumentCreationService service = new DocumentCreationService(client, "917505");
 
-        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
-        assertTrue(exception.getMessage().contains("eventId"));
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertPendingEventDiagnostic(result);
     }
 
     @Test
-    void getDocumentMetadataRejectsPendingEventWithoutHistoryProperty() throws Exception {
-        // Свойства ai-document-status-history нет вовсе, но pendingStatusEvent есть — eventId не в истории, ошибка
+    void getDocumentMetadataReportsPendingEventWithoutHistoryProperty() throws Exception {
+        // §7: свойства ai-document-status-history нет вовсе, но pendingStatusEvent есть —
+        // незавершённый переход отчитывается диагностикой (§6.1)
         FakeClient client = new FakeClient();
         client.addPage(PAGE_ID, 7);
         client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
 
         DocumentCreationService service = new DocumentCreationService(client, "917505");
 
-        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
-        assertTrue(exception.getMessage().contains("eventId"));
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertPendingEventDiagnostic(result);
     }
 
     @Test
@@ -549,6 +563,8 @@ class DocumentCreationServiceGetMetadataTest {
         JsonNode result = service.getDocumentMetadata(PAGE_ID);
 
         assertTrue(result.path("is_managed_document").asBoolean());
+        // Истории нет — оснований для вывода о согласованности нет, поле опускается (§7)
+        assertFalse(result.has("history_consistent"));
     }
 
     @Test
@@ -953,6 +969,28 @@ class DocumentCreationServiceGetMetadataTest {
         );
 
         assertEquals(statusCode, exception.statusCode());
+    }
+
+    /**
+     * §7: незавершённый переход — обычный успешный ответ с history_consistent=false и
+     * диагностикой PENDING_EVENT_NOT_IN_HISTORY; существующие поля ответа сохраняются.
+     */
+    private static void assertPendingEventDiagnostic(JsonNode result) {
+        assertEquals(PAGE_ID, result.path("page_id").asText());
+        assertTrue(result.path("is_managed_document").asBoolean());
+        assertFalse(result.path("history_consistent").asBoolean(true));
+
+        JsonNode diagnostic = result.path("diagnostics").path(0);
+        assertEquals("PENDING_EVENT_NOT_IN_HISTORY", diagnostic.path("code").asText());
+        assertEquals("3f2c1a4e-8b6d-4e5f-9a7c-1d2e3f4a5b6c", diagnostic.path("event_id").asText());
+        assertTrue(diagnostic.path("recovery_required").asBoolean());
+        assertFalse(diagnostic.path("message").asText().isBlank());
+        assertFalse(diagnostic.path("manual_check").asText().isBlank());
+
+        // Существующие поля успешного ответа сохраняются (§7)
+        assertEquals("draft", result.path("status").asText());
+        assertTrue(result.path("document_metadata").isObject());
+        assertTrue(result.path("pending_status_event").path("eventId").isTextual());
     }
 
     /**

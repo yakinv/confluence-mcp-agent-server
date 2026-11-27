@@ -466,8 +466,10 @@ public final class DocumentCreationService {
             // Валидация метаданных документа - если валидация проваливается, должно бросаться IOException
             validateDocumentMetadata(documentProperty.value());
 
-            // P1-проверки согласованности ai-document и ai-document-status-history (§6, §7)
-            validateHistoryConsistency(pageId, documentProperty.value());
+            // Проверка согласованности ai-document и ai-document-status-history (§6/§7):
+            // незавершённый переход (pending-событие вне истории) — структурированная
+            // диагностика в ответе, а не исключение; остальные несогласованности — IOException.
+            HistoryConsistencyCheck history = checkHistoryConsistency(pageId, documentProperty.value());
             
             // Создаем объект с информацией о состоянии документа согласно контракту v1
             ObjectNode result = mapper.createObjectNode();
@@ -506,7 +508,17 @@ public final class DocumentCreationService {
             
             // Обязательно возвращаем is_managed_document=true для управляемых документов
             result.put("is_managed_document", true);
-            
+
+            // §7: согласованность истории — только при наличии оснований (история существует,
+            // непуста и все проверки пройдены); незавершённый переход — диагностика, а не исключение.
+            if (history.consistent() != null) {
+                result.put("history_consistent", history.consistent());
+            }
+            if (history.diagnostic() != null) {
+                ArrayNode diagnostics = result.putArray("diagnostics");
+                diagnostics.add(history.diagnostic());
+            }
+
             return result;
         } catch (ConfluenceApiException e) {
             // Все ConfluenceApiException пробрасываются без преобразования, независимо от HTTP-кода
@@ -706,13 +718,23 @@ public final class DocumentCreationService {
     }
 
     /**
-     * P1-проверки согласованности метаданных и истории статусов (§6, §7):
-     * если история существует и содержит записи — toStatus последней записи
-     * совпадает с текущим status; если присутствует pendingStatusEvent — его
-     * eventId найден в истории (поле очищается только после успешной записи
-     * истории, §6.1). Нарушение — диагностическая ошибка.
+     * Результат проверки согласованности истории (§6/§7):
+     * consistent=true — история существует, непуста и все проверки пройдены;
+     * consistent=false + diagnostic — незавершённый переход: pendingStatusEvent есть,
+     * но его eventId отсутствует в истории (отчитывается диагностикой, а не исключением);
+     * consistent=null — история отсутствует или пуста при отсутствии pending-события:
+     * оснований для вывода о согласованности нет, поле history_consistent опускается.
      */
-    private void validateHistoryConsistency(String pageId, JsonNode metadata)
+    private record HistoryConsistencyCheck(Boolean consistent, JsonNode diagnostic) {
+        static final HistoryConsistencyCheck CONSISTENT = new HistoryConsistencyCheck(Boolean.TRUE, null);
+        static final HistoryConsistencyCheck UNVERIFIED = new HistoryConsistencyCheck(null, null);
+
+        static HistoryConsistencyCheck incomplete(JsonNode diagnostic) {
+            return new HistoryConsistencyCheck(Boolean.FALSE, diagnostic);
+        }
+    }
+
+    private HistoryConsistencyCheck checkHistoryConsistency(String pageId, JsonNode metadata)
             throws IOException, InterruptedException {
         JsonNode events = readHistoryEvents(pageId);
 
@@ -745,25 +767,50 @@ public final class DocumentCreationService {
                 throw new IOException("Invalid document metadata: last status history event toStatus '"
                         + toStatus.textValue() + "' does not match current status '" + currentStatus + "'");
             }
+
+            JsonNode pending = metadata.get("pendingStatusEvent");
+            if (pending == null) {
+                return HistoryConsistencyCheck.CONSISTENT;
+            }
+            String eventId = pending.path("eventId").textValue();
+            for (JsonNode event : events) {
+                if (event.isObject() && eventId.equals(event.path("eventId").asText())) {
+                    // Событие записано в историю — согласованность подтверждена; само наличие
+                    // pending-поля описывается полем pending_status_event ответа (§7).
+                    return HistoryConsistencyCheck.CONSISTENT;
+                }
+            }
+            // §6.1/§7: переход не завершён на этапе записи события в историю —
+            // структурированная диагностика вместо исключения, восстановление только вручную.
+            return HistoryConsistencyCheck.incomplete(pendingEventDiagnostic(eventId));
         }
 
         JsonNode pending = metadata.get("pendingStatusEvent");
-        if (pending != null) {
-            String eventId = pending.path("eventId").textValue();
-            boolean found = false;
-            if (events != null) {
-                for (JsonNode event : events) {
-                    if (event.isObject() && eventId.equals(event.path("eventId").asText())) {
-                        found = true;
-                        break;
-                    }
-                }
-            }
-            if (!found) {
-                throw new IOException("Invalid document metadata: pendingStatusEvent.eventId '"
-                        + eventId + "' is missing from the status history");
-            }
+        if (pending == null) {
+            // История отсутствует или пуста и незавершённого перехода нет:
+            // оснований для history_consistent=true нет — поле опускается.
+            return HistoryConsistencyCheck.UNVERIFIED;
         }
+        return HistoryConsistencyCheck.incomplete(pendingEventDiagnostic(pending.path("eventId").textValue()));
+    }
+
+    /**
+     * Диагностика незавершённого перехода статуса (§6.1/§7): eventId из pendingStatusEvent
+     * отсутствует в ai-document-status-history — восстановление выполняется вручную,
+     * повторная запись события возможна только после проверки наличия eventId, без дубликата.
+     */
+    private ObjectNode pendingEventDiagnostic(String eventId) {
+        ObjectNode diagnostic = mapper.createObjectNode();
+        diagnostic.put("code", "PENDING_EVENT_NOT_IN_HISTORY");
+        diagnostic.put("event_id", eventId);
+        diagnostic.put("recovery_required", true);
+        diagnostic.put("message", "pendingStatusEvent.eventId '" + eventId
+                + "' is not present in ai-document-status-history: the status transition was left incomplete. "
+                + "No automatic recovery is performed; resolution must be done manually.");
+        diagnostic.put("manual_check", "Inspect the actual page state and both content properties (ai-document, "
+                + "ai-document-status-history). Re-writing the history event with this eventId is allowed only after "
+                + "confirming it is absent - never create a duplicate or blindly repeat the transition.");
+        return diagnostic;
     }
 
     /**
