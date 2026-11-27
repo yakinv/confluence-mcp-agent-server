@@ -585,6 +585,69 @@ class DocumentCreationServiceGetMetadataTest {
         assertTrue(exception.getMessage().contains("toStatus"));
     }
 
+    // ==================== P2: дубликаты eventId в истории (§6.1) ====================
+
+    @Test
+    void getDocumentMetadataRejectsDuplicateEventIdInHistory() throws Exception {
+        // §6.1: запись события «без дубликата» — два события с одинаковым eventId — диагностическая ошибка
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        metadata.remove("pendingStatusEvent");
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        ObjectNode history = MAPPER.createObjectNode();
+        history.put("schemaVersion", 1);
+        ArrayNode events = history.putArray("events");
+        for (int i = 0; i < 2; i++) {
+            ObjectNode event = events.addObject();
+            event.put("eventId", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+            event.putNull("fromStatus");
+            event.put("toStatus", "draft");
+            event.put("actorType", "ai");
+            event.put("pageVersion", 7);
+        }
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, history);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
+        assertTrue(exception.getMessage().contains("duplicate eventId"));
+    }
+
+    @Test
+    void getDocumentMetadataRejectsNonAdjacentDuplicateEventIdInHistory() throws Exception {
+        // Дубликат eventId в событиях [0] и [2] (не соседние) — тоже диагностическая ошибка (§6.1)
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        metadata.remove("pendingStatusEvent");
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        ObjectNode history = MAPPER.createObjectNode();
+        history.put("schemaVersion", 1);
+        ArrayNode events = history.putArray("events");
+        String[] eventIds = {"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                "11111111-2222-3333-4444-555555555555",
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"};
+        for (String eventId : eventIds) {
+            ObjectNode event = events.addObject();
+            event.put("eventId", eventId);
+            event.putNull("fromStatus");
+            event.put("toStatus", "draft");
+            event.put("actorType", "ai");
+            event.put("pageVersion", 7);
+        }
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, history);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
+        assertTrue(exception.getMessage().contains("duplicate eventId"));
+    }
+
     @Test
     void getDocumentMetadataRejectsNonObjectPendingPublication() throws Exception {
         FakeClient client = new FakeClient();

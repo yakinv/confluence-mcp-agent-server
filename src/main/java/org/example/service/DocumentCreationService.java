@@ -11,6 +11,7 @@ import org.example.model.CreateDocumentResult;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -713,6 +714,20 @@ public final class DocumentCreationService {
         JsonNode events = readHistoryEvents(pageId);
 
         if (events != null && !events.isEmpty()) {
+            // §6.1/§7: запись события «без дубликата» — повторный eventId в истории
+            // является диагностической ошибкой согласованности.
+            Set<String> seenEventIds = new HashSet<>();
+            for (JsonNode event : events) {
+                JsonNode eventId = event.path("eventId");
+                if (!eventId.isTextual()) {
+                    continue; // записи без корректного eventId проверяются другими правилами
+                }
+                if (!seenEventIds.add(eventId.textValue())) {
+                    throw new IOException("Invalid document metadata: status history contains duplicate eventId '"
+                            + eventId.textValue() + "'");
+                }
+            }
+
             JsonNode lastEvent = events.get(events.size() - 1);
             if (!lastEvent.isObject()) {
                 throw new IOException("Invalid document metadata: last status history event must be a JSON object");
