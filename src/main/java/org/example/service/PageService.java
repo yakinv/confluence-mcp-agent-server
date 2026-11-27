@@ -12,6 +12,7 @@ import org.example.model.CreatePageResult;
 import java.time.Instant;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /** Business rules for page operations, kept separate from MCP transport handlers. */
@@ -167,9 +168,41 @@ public final class PageService {
         storage.put("representation", "storage");
         payload.putObject("version").put("number", nextVersion);
 
-        String response = client.updatePage(pageId, mapper.writeValueAsString(payload));
+        String response;
+        try {
+            response = client.updatePage(pageId, mapper.writeValueAsString(payload));
+        } catch (ConfluenceApiException e) {
+            if (e.statusCode() == 409) {
+                throw new UpdatePageException("VERSION_CONFLICT",
+                        "Confluence rejected the update with HTTP 409 Conflict: page " + pageId
+                                + " was changed after it was read. Re-read the page and its metadata before retrying.",
+                        pageId);
+            }
+            if (e.statusCode() >= 500) {
+                throw new UpdatePageException("UPDATE_OUTCOME_UNKNOWN",
+                        e.getMessage() + " The update may or may not have been applied; verify the current state of page "
+                                + pageId + " before any retry.",
+                        pageId);
+            }
+            throw e;
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw new UpdatePageException("UPDATE_OUTCOME_UNKNOWN",
+                    safeMessage(e) + " The update may or may not have been applied; verify the current state of page "
+                            + pageId + " before any retry.",
+                    pageId);
+        }
         JsonNode updated = parseJson(response, "updated page response");
-        int returnedVersion = updated.path("version").path("number").asInt(nextVersion);
+        JsonNode returnedVersionNode = updated.path("version").path("number");
+        if (!returnedVersionNode.isInt()) {
+            throw new UpdatePageException("UPDATE_RESPONSE_INVALID",
+                    "Confluence acknowledged the update but did not return an integer version.number; "
+                            + "the actual state of page " + pageId + " is unknown.",
+                    pageId);
+        }
+        int returnedVersion = returnedVersionNode.intValue();
         String returnedTitle = updated.path("title").asText(updatedTitle);
         String returnedSpace = updated.path("space").path("key").asText(spaceKey);
         String returnedWebui = updated.path("_links").path("webui").asText(webui);
@@ -181,9 +214,11 @@ public final class PageService {
                 updatedMetadata.put("updatedAt", Instant.now().toString());
                 properties.update(pageId, managedDocument, updatedMetadata);
             } catch (Exception e) {
-                throw new IOException("Page " + pageId + " was updated to version " + returnedVersion
-                        + ", but ai-document metadata could not be synchronized. Do not retry the page update; "
-                        + "reconcile currentPageVersion and updatedAt before further edits.", e);
+                throw new UpdatePageException("METADATA_SYNC_FAILED",
+                        "Page " + pageId + " was updated to version " + returnedVersion
+                                + ", but ai-document metadata could not be synchronized. Do not retry the page update; "
+                                + "reconcile currentPageVersion and updatedAt before further edits.",
+                        pageId, Map.of("returned_version", returnedVersion));
             }
         }
         return new org.example.model.UpdatePageResult(true, false, pageId, returnedTitle,
@@ -231,6 +266,10 @@ public final class PageService {
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("content must be a non-empty string in Confluence Storage Format");
         }
+    }
+
+    private static String safeMessage(Throwable t) {
+        return t.getMessage() == null || t.getMessage().isBlank() ? t.getClass().getSimpleName() : t.getMessage();
     }
 
     private JsonNode parseJson(String json, String description) throws IOException {

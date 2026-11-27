@@ -79,6 +79,32 @@ class DocumentCreationServiceTest {
         assertEquals("DOCUMENT_METADATA_CREATION_FAILED", result.error_code());
         assertFalse(result.metadata_created());
         assertFalse(result.history_created());
+        assertFalse(result.retryable());
+        JsonNode details = (JsonNode) result.details();
+        assertEquals("create_ai_document_property", details.path("failed_step").asText());
+        assertTrue(details.path("recovery_required").asBoolean());
+        assertEquals(1, client.pageCreateCount);
+    }
+
+    @Test
+    void returnsDiagnosticFieldsWhenPageCreationOutcomeIsUnknown() throws Exception {
+        FakeClient client = new FakeClient();
+        client.failCreatePage = true;
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("PAGE_CREATION_OUTCOME_UNKNOWN", result.error_code());
+        assertNull(result.page_id());
+        assertFalse(result.retryable());
+        assertNotNull(result.error_message());
+        JsonNode details = (JsonNode) result.details();
+        assertEquals("create_page", details.path("failed_step").asText());
+        assertTrue(details.path("creation_outcome_may_be_uncertain").asBoolean());
+        assertEquals("917505", details.path("drafts_parent_page_id").asText());
+        String manualCheck = details.path("manual_check").asText();
+        assertTrue(manualCheck.contains("CONFLUENCE_REQUEST_TIMEOUT_SECONDS"));
+        assertTrue(manualCheck.contains("get_document_metadata"));
         assertEquals(1, client.pageCreateCount);
     }
 
@@ -289,6 +315,7 @@ class DocumentCreationServiceTest {
                 + "\"templateType\":\"function-description\","
                 + "\"description\":\"Function specification\",\"active\":true}";
         private int pageCreateCount;
+        private boolean failCreatePage;
         private String createdParentId;
         private String createdSpaceKey;
         private boolean failDocumentProperty;
@@ -331,6 +358,9 @@ class DocumentCreationServiceTest {
         @Override
         public String createPage(String jsonPayload) throws java.io.IOException {
             pageCreateCount++;
+            if (failCreatePage) {
+                throw new java.io.IOException("Simulated network timeout during page creation");
+            }
             JsonNode payload = MAPPER.readTree(jsonPayload);
             createdParentId = payload.path("ancestors").get(0).path("id").asText();
             createdSpaceKey = payload.path("space").path("key").asText();

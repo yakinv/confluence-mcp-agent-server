@@ -184,7 +184,8 @@ public final class DocumentCreationService {
                 return partial(pageId, title, spaceKey, null, templatePageId,
                         actualTemplateVersion, null, false, false,
                         "PAGE_VERSION_UNAVAILABLE", new IOException(
-                                "The page was created, but Confluence did not return its version"));
+                                "The page was created, but Confluence did not return its version"),
+                        "extract_page_version", null);
             }
             String webui = created.path("_links").path("webui").asText("");
             pageUrl = webui.isBlank() ? null : client.absoluteConfluenceUrl(webui);
@@ -192,11 +193,26 @@ public final class DocumentCreationService {
             if (pageId != null && pageId.matches("\\d+")) {
                 return partial(pageId, title, spaceKey, pageVersion, templatePageId,
                         actualTemplateVersion, pageUrl, false, false,
-                        "PAGE_RESPONSE_PROCESSING_FAILED", e);
+                        "PAGE_RESPONSE_PROCESSING_FAILED", e,
+                        "process_creation_response", null);
             }
-            return error("PAGE_CREATION_FAILED", safeMessage(e), false, null,
+            if (e instanceof ConfluenceApiException api && api.statusCode() < 500) {
+                // Детерминированный HTTP-отказ: страница не была создана.
+                return error("PAGE_CREATION_FAILED", safeMessage(e), false, null,
+                        title, spaceKey, templatePageId, actualTemplateVersion,
+                        details("creation_outcome_may_be_uncertain", false));
+            }
+            // Таймаут или сетевая ошибка: страница могла быть создана.
+            return error("PAGE_CREATION_OUTCOME_UNKNOWN",
+                    safeMessage(e) + " The page may or may not exist; absence from Confluence search is not proof it was not created (search indexing is asynchronous).",
+                    false, null,
                     title, spaceKey, templatePageId, actualTemplateVersion,
-                    details("creation_outcome_may_be_uncertain", e instanceof IOException));
+                    details("creation_outcome_may_be_uncertain", true,
+                            "failed_step", "create_page",
+                            "drafts_parent_page_id", parentId,
+                            "manual_check", "Wait at least the configured CONFLUENCE_REQUEST_TIMEOUT_SECONDS plus a margin, then list the child pages of drafts parent '"
+                                    + parentId + "' with get_page and check candidates with get_document_metadata for an exact title match '" + title.trim()
+                                    + "'. A retry is allowed only if no candidate exists; never retry when a candidate or ambiguity remains."));
         }
 
         String now = Instant.now().toString();
@@ -228,7 +244,8 @@ public final class DocumentCreationService {
         } catch (Exception e) {
             return partial(pageId, title, spaceKey, pageVersion, templatePageId,
                     actualTemplateVersion, pageUrl, false, false,
-                    "DOCUMENT_METADATA_CREATION_FAILED", e);
+                    "DOCUMENT_METADATA_CREATION_FAILED", e,
+                    "create_ai_document_property", null);
         }
 
         try {
@@ -241,7 +258,8 @@ public final class DocumentCreationService {
         } catch (Exception e) {
             return partial(pageId, title, spaceKey, pageVersion, templatePageId,
                     actualTemplateVersion, pageUrl, metadataCreated, false,
-                    "DOCUMENT_HISTORY_CREATION_FAILED", e);
+                    "DOCUMENT_HISTORY_CREATION_FAILED", e,
+                    "create_history_property", eventId);
         }
 
         try {
@@ -252,7 +270,8 @@ public final class DocumentCreationService {
         } catch (Exception e) {
             return partial(pageId, title, spaceKey, pageVersion, templatePageId,
                     actualTemplateVersion, pageUrl, metadataCreated, historyCreated,
-                    "DOCUMENT_PENDING_EVENT_CLEANUP_FAILED", e);
+                    "DOCUMENT_PENDING_EVENT_CLEANUP_FAILED", e,
+                    "clear_pending_status_event", eventId);
         }
 
         return new CreateDocumentResult(true, true, pageId, title.trim(), spaceKey,
@@ -264,11 +283,15 @@ public final class DocumentCreationService {
     private CreateDocumentResult partial(String pageId, String title, String spaceKey,
                                          Integer pageVersion, String templateId, Integer templateVersion,
                                          String url, boolean metadataCreated, boolean historyCreated,
-                                         String code, Exception cause) {
+                                         String code, Exception cause, String failedStep, String eventId) {
+        ObjectNode details = this.details("recovery_required", true, "failed_step", failedStep);
+        if (eventId != null && !eventId.isBlank()) {
+            details.put("event_id", eventId);
+        }
         return new CreateDocumentResult(false, true, pageId, title.trim(), spaceKey,
                 pageVersion, "draft", templateId, templateVersion, url,
                 metadataCreated, historyCreated, code, safeMessage(cause), false,
-                details("recovery_required", true));
+                details);
     }
 
     private JsonNode readPage(String pageId, String description) throws IOException, InterruptedException {

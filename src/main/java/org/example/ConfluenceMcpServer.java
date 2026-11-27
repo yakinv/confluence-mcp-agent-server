@@ -2,7 +2,9 @@ package org.example;
 
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.service.PageService;
+import org.example.service.UpdatePageException;
 import org.example.service.DocumentCreationService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
@@ -381,7 +383,7 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createUpdatePageTool(PageService pageService) {
+    static McpServerFeatures.SyncToolSpecification createUpdatePageTool(PageService pageService) {
         ObjectMapper mapper = new ObjectMapper();
         Map<String, Object> schema = Map.of(
                 "type", "object",
@@ -406,6 +408,21 @@ public class ConfluenceMcpServer {
                         boolean dryRun = getOptionalBoolean(args, "dry_run", false);
                         var result = pageService.updatePage(pageId, title, content, dryRun);
                         return success(mapper.writeValueAsString(result));
+                    } catch (UpdatePageException e) {
+                        ObjectNode diagnostic = mapper.createObjectNode();
+                        diagnostic.put("error_code", e.errorCode());
+                        diagnostic.put("message", e.getMessage() == null ? "" : e.getMessage());
+                        if (e.pageId() != null) {
+                            diagnostic.put("page_id", e.pageId());
+                        }
+                        diagnostic.put("retryable", false);
+                        for (Map.Entry<String, Object> entry : e.details().entrySet()) {
+                            diagnostic.set(entry.getKey(), mapper.valueToTree(entry.getValue()));
+                        }
+                        return McpSchema.CallToolResult.builder()
+                                .content(List.of(McpSchema.TextContent.builder(diagnostic.toString()).build()))
+                                .isError(true)
+                                .build();
                     } catch (Exception e) {
                         return failure(e);
                     }

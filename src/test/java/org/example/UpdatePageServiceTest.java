@@ -3,6 +3,7 @@ package org.example;
 import com.sun.net.httpserver.HttpServer;
 import org.example.config.ConfluenceConfig;
 import org.example.service.PageService;
+import org.example.service.UpdatePageException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,13 @@ class UpdatePageServiceTest {
     private volatile String currentPage;
     private volatile String documentProperty;
     private final AtomicInteger propertyPutCount = new AtomicInteger();
+    private volatile int putStatusCode = 200;
+    private volatile String putResponseBody;
+    private volatile boolean failPropertyPut;
+
+    private static final String DEFAULT_PUT_RESPONSE = """
+            {"id":"123","title":"Changed title","space":{"key":"DEV"},"version":{"number":5},"_links":{"webui":"/display/DEV/Changed+title"}}
+            """;
 
     @BeforeEach
     void startServer() throws IOException {
@@ -31,6 +39,9 @@ class UpdatePageServiceTest {
         putBody.set(null);
         documentProperty = null;
         propertyPutCount.set(0);
+        putStatusCode = 200;
+        putResponseBody = null;
+        failPropertyPut = false;
         currentPage = """
                 {"id":"123","title":"Existing title","space":{"key":"DEV"},"version":{"number":4},"_links":{"webui":"/display/DEV/Existing+title"},"body":{"storage":{"value":"<p>Old</p>"}}}
                 """;
@@ -44,11 +55,10 @@ class UpdatePageServiceTest {
             } else if ("PUT".equals(exchange.getRequestMethod())) {
                 putCount.incrementAndGet();
                 putBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-                byte[] bytes = """
-                        {"id":"123","title":"Changed title","space":{"key":"DEV"},"version":{"number":5},"_links":{"webui":"/display/DEV/Changed+title"}}
-                        """.getBytes(StandardCharsets.UTF_8);
+                byte[] bytes = (putResponseBody == null ? DEFAULT_PUT_RESPONSE : putResponseBody)
+                        .getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.sendResponseHeaders(putStatusCode, bytes.length);
                 try (var out = exchange.getResponseBody()) { out.write(bytes); }
             } else {
                 exchange.sendResponseHeaders(405, -1);
@@ -67,6 +77,13 @@ class UpdatePageServiceTest {
                 }
             } else if ("PUT".equals(exchange.getRequestMethod())) {
                 propertyPutCount.incrementAndGet();
+                if (failPropertyPut) {
+                    byte[] errorBody = "Internal error".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(500, errorBody.length);
+                    try (var out = exchange.getResponseBody()) { out.write(errorBody); }
+                    exchange.close();
+                    return;
+                }
                 documentProperty = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 byte[] bytes = documentProperty.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -156,6 +173,49 @@ class UpdatePageServiceTest {
         assertThrows(IllegalStateException.class,
                 () -> service().updatePage("123", null, "<p>Blocked</p>", false));
         assertEquals(0, putCount.get());
+    }
+
+    @Test
+    void versionConflictOnPutYieldsVersionConflictDiagnostic() {
+        putStatusCode = 409;
+        UpdatePageException e = assertThrows(UpdatePageException.class,
+                () -> service().updatePage("123", null, "<p>x</p>", false));
+        assertEquals("VERSION_CONFLICT", e.errorCode());
+        assertEquals("123", e.pageId());
+        assertTrue(e.getMessage().contains("409"));
+    }
+
+    @Test
+    void serverErrorOnPutYieldsUpdateOutcomeUnknown() {
+        putStatusCode = 500;
+        UpdatePageException e = assertThrows(UpdatePageException.class,
+                () -> service().updatePage("123", null, "<p>x</p>", false));
+        assertEquals("UPDATE_OUTCOME_UNKNOWN", e.errorCode());
+        assertEquals("123", e.pageId());
+    }
+
+    @Test
+    void missingVersionInPutResponseYieldsInvalidResponse() {
+        putResponseBody = "{\"id\":\"123\",\"title\":\"Changed title\"}";
+        UpdatePageException e = assertThrows(UpdatePageException.class,
+                () -> service().updatePage("123", null, "<p>x</p>", false));
+        assertEquals("UPDATE_RESPONSE_INVALID", e.errorCode());
+        assertEquals("123", e.pageId());
+    }
+
+    @Test
+    void metadataSyncFailureYieldsMetadataSyncFailedWithoutRetryingPut() {
+        documentProperty = """
+                {"id":"900","key":"ai-document","version":{"number":2},"value":{"schemaVersion":1,"status":"draft","currentPageVersion":4}}
+                """;
+        failPropertyPut = true;
+        UpdatePageException e = assertThrows(UpdatePageException.class,
+                () -> service().updatePage("123", null, "<p>Managed update</p>", false));
+        assertEquals("METADATA_SYNC_FAILED", e.errorCode());
+        assertEquals("123", e.pageId());
+        assertEquals(5, e.details().get("returned_version"));
+        assertTrue(e.getMessage().contains("Do not retry the page update"));
+        assertEquals(1, putCount.get());
     }
 
     private PageService service() {
