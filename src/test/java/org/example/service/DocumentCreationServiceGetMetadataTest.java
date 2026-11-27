@@ -3,6 +3,7 @@ package org.example.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceApiException;
 import org.example.ConfluenceClient;
@@ -20,6 +21,7 @@ class DocumentCreationServiceGetMetadataTest {
 
     private static final String PAGE_ID = "456";
     private static final String DOCUMENT_PROPERTY = "ai-document";
+    private static final String HISTORY_PROPERTY = "ai-document-status-history";
 
     @Test
     void getDocumentMetadataReturnsCompleteMetadataForManagedDocument()
@@ -27,6 +29,7 @@ class DocumentCreationServiceGetMetadataTest {
         FakeClient client = new FakeClient();
         client.addPage(PAGE_ID, 7);
         client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, validHistory());
 
         DocumentCreationService service =
                 new DocumentCreationService(client, "917505");
@@ -206,6 +209,7 @@ class DocumentCreationServiceGetMetadataTest {
         ObjectNode metadata = validMetadata();
         metadata.put("currentPageVersion", Integer.MAX_VALUE);
         client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, validHistory());
 
         DocumentCreationService service =
                 new DocumentCreationService(client, "917505");
@@ -287,6 +291,7 @@ class DocumentCreationServiceGetMetadataTest {
         ObjectNode metadata = validMetadata();
         metadata.put("currentPageVersion", 5);
         client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, validHistory());
 
         DocumentCreationService service =
                 new DocumentCreationService(client, "917505");
@@ -388,6 +393,196 @@ class DocumentCreationServiceGetMetadataTest {
     @Test
     void getDocumentMetadataRejectsPendingPublicationWithNonStringOperationId() throws Exception {
         assertPendingPublicationRejected("operationId", 12345);
+    }
+
+    // ==================== P1: сверка истории статусов (§6, §7) ====================
+
+    @Test
+    void getDocumentMetadataAcceptsConsistentStatusHistory() throws Exception {
+        // toStatus последней записи совпадает с текущим status, eventId pending-события в истории — успех
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, validHistory());
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+    }
+
+    @Test
+    void getDocumentMetadataAcceptsMultiEventHistoryMatchingCurrentStatus() throws Exception {
+        // История из двух событий (создание + переход), toStatus последней записи == текущий status 'review'
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        metadata.remove("pendingStatusEvent");
+        metadata.put("status", "review");
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        ObjectNode history = MAPPER.createObjectNode();
+        history.put("schemaVersion", 1);
+        ArrayNode events = history.putArray("events");
+        ObjectNode first = events.addObject();
+        first.put("eventId", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        first.putNull("fromStatus");
+        first.put("toStatus", "draft");
+        first.put("actorType", "ai");
+        first.put("pageVersion", 7);
+        ObjectNode second = events.addObject();
+        second.put("eventId", "11111111-2222-3333-4444-555555555555");
+        second.put("fromStatus", "draft");
+        second.put("toStatus", "review");
+        second.put("actorType", "ai");
+        second.put("pageVersion", 7);
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, history);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+    }
+
+    @Test
+    void getDocumentMetadataRejectsHistoryLastToStatusMismatch() throws Exception {
+        // toStatus последней записи ('review') отличается от текущего status ('draft') — диагностическая ошибка
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
+
+        ObjectNode history = validHistory();
+        ((ObjectNode) history.path("events").get(0)).put("toStatus", "review");
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, history);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
+        assertTrue(exception.getMessage().contains("toStatus"));
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingEventIdMissingFromHistory() throws Exception {
+        // eventId pending-события отсутствует в истории — диагностическая ошибка (§6.1, §7)
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
+
+        ObjectNode history = validHistory();
+        ((ObjectNode) history.path("events").get(0)).put("eventId", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, history);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
+        assertTrue(exception.getMessage().contains("eventId"));
+    }
+
+    @Test
+    void getDocumentMetadataAcceptsEmptyHistoryWithoutPendingEvent() throws Exception {
+        // Пустой массив 'events' и нет pendingStatusEvent — проверка последней записи не применяется, успех
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        metadata.remove("pendingStatusEvent");
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        ObjectNode history = MAPPER.createObjectNode();
+        history.put("schemaVersion", 1);
+        history.putArray("events");
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, history);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingEventWithEmptyHistory() throws Exception {
+        // pendingStatusEvent есть, но 'events' пуст — eventId не может быть в истории, ошибка
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
+
+        ObjectNode history = MAPPER.createObjectNode();
+        history.put("schemaVersion", 1);
+        history.putArray("events");
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, history);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
+        assertTrue(exception.getMessage().contains("eventId"));
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingEventWithoutHistoryProperty() throws Exception {
+        // Свойства ai-document-status-history нет вовсе, но pendingStatusEvent есть — eventId не в истории, ошибка
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
+        assertTrue(exception.getMessage().contains("eventId"));
+    }
+
+    @Test
+    void getDocumentMetadataAcceptsMissingHistoryWithoutPendingEvent() throws Exception {
+        // Свойства истории нет и pendingStatusEvent отсутствует — P1-проверки не применяются, успех
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        metadata.remove("pendingStatusEvent");
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+    }
+
+    @Test
+    void getDocumentMetadataRejectsHistoryWithoutEventsArray() throws Exception {
+        // Контейнер истории без массива 'events' (§6) — диагностическая ошибка
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
+
+        ObjectNode history = MAPPER.createObjectNode();
+        history.put("schemaVersion", 1);
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, history);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
+        assertTrue(exception.getMessage().contains("events"));
+    }
+
+    @Test
+    void getDocumentMetadataRejectsHistoryEventWithoutToStatus() throws Exception {
+        // Последняя запись истории без toStatus — согласованность не проверяется, диагностическая ошибка
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, validMetadata());
+
+        ObjectNode history = validHistory();
+        ((ObjectNode) history.path("events").get(0)).remove("toStatus");
+        client.addProperty(PAGE_ID, HISTORY_PROPERTY, history);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
+        assertTrue(exception.getMessage().contains("toStatus"));
     }
 
     @Test
@@ -522,6 +717,25 @@ class DocumentCreationServiceGetMetadataTest {
         );
 
         assertEquals(statusCode, exception.statusCode());
+    }
+
+    /**
+     * Корректная история статусов (§6): контейнер со schemaVersion и массивом events,
+     * eventId совпадает с pendingStatusEvent из validMetadata().
+     */
+    private static ObjectNode validHistory() {
+        ObjectNode history = MAPPER.createObjectNode();
+        history.put("schemaVersion", 1);
+
+        ArrayNode events = history.putArray("events");
+        ObjectNode event = events.addObject();
+        event.put("eventId", "3f2c1a4e-8b6d-4e5f-9a7c-1d2e3f4a5b6c");
+        event.putNull("fromStatus");
+        event.put("toStatus", "draft");
+        event.put("actorType", "ai");
+        event.put("pageVersion", 7);
+
+        return history;
     }
 
     private static ObjectNode validMetadata() {

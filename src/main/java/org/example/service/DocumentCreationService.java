@@ -461,6 +461,9 @@ public final class DocumentCreationService {
             
             // Валидация метаданных документа - если валидация проваливается, должно бросаться IOException
             validateDocumentMetadata(documentProperty.value());
+
+            // P1-проверки согласованности ai-document и ai-document-status-history (§6, §7)
+            validateHistoryConsistency(pageId, documentProperty.value());
             
             // Создаем объект с информацией о состоянии документа согласно контракту v1
             ObjectNode result = mapper.createObjectNode();
@@ -656,6 +659,75 @@ public final class DocumentCreationService {
         if (pendingPublication != null) {
             validatePendingPublication(pendingPublication);
         }
+    }
+
+    /**
+     * P1-проверки согласованности метаданных и истории статусов (§6, §7):
+     * если история существует и содержит записи — toStatus последней записи
+     * совпадает с текущим status; если присутствует pendingStatusEvent — его
+     * eventId найден в истории (поле очищается только после успешной записи
+     * истории, §6.1). Нарушение — диагностическая ошибка.
+     */
+    private void validateHistoryConsistency(String pageId, JsonNode metadata)
+            throws IOException, InterruptedException {
+        JsonNode events = readHistoryEvents(pageId);
+
+        if (events != null && !events.isEmpty()) {
+            JsonNode lastEvent = events.get(events.size() - 1);
+            if (!lastEvent.isObject()) {
+                throw new IOException("Invalid document metadata: last status history event must be a JSON object");
+            }
+            JsonNode toStatus = lastEvent.get("toStatus");
+            if (toStatus == null || !toStatus.isTextual()) {
+                throw new IOException(
+                        "Invalid document metadata: last status history event is missing a valid 'toStatus' string");
+            }
+            String currentStatus = metadata.path("status").asText();
+            if (!currentStatus.equals(toStatus.textValue())) {
+                throw new IOException("Invalid document metadata: last status history event toStatus '"
+                        + toStatus.textValue() + "' does not match current status '" + currentStatus + "'");
+            }
+        }
+
+        JsonNode pending = metadata.get("pendingStatusEvent");
+        if (pending != null) {
+            String eventId = pending.path("eventId").textValue();
+            boolean found = false;
+            if (events != null) {
+                for (JsonNode event : events) {
+                    if (event.isObject() && eventId.equals(event.path("eventId").asText())) {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if (!found) {
+                throw new IOException("Invalid document metadata: pendingStatusEvent.eventId '"
+                        + eventId + "' is missing from the status history");
+            }
+        }
+    }
+
+    /**
+     * Читает ai-document-status-history и возвращает массив 'events'; null, если
+     * свойства нет (HTTP 404). Сломанная структура контейнера (§6) — IOException.
+     */
+    private JsonNode readHistoryEvents(String pageId) throws IOException, InterruptedException {
+        ContentPropertyRecord record;
+        try {
+            record = properties.get(pageId, HISTORY_PROPERTY);
+        } catch (ConfluenceApiException e) {
+            if (e.statusCode() == 404) {
+                return null; // свойства истории нет — история отсутствует
+            }
+            throw e;
+        }
+
+        JsonNode events = record.value().get("events");
+        if (events == null || !events.isArray()) {
+            throw new IOException("Invalid document metadata: status history is missing the 'events' array");
+        }
+        return events;
     }
 
     /**
