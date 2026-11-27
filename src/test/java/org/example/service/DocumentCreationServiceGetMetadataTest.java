@@ -277,6 +277,193 @@ class DocumentCreationServiceGetMetadataTest {
         assertInvalidPageVersionRejected("18446744073709551617");
     }
 
+    @Test
+    void getDocumentMetadataReportsInconsistentVersionWhenPageVersionDiffers() throws Exception {
+        // Страница версии 7, currentPageVersion = 5: инструмент должен вернуть version_consistent=false,
+        // а не бросать исключение (несоответствие — диагностический сигнал для агента)
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        metadata.put("currentPageVersion", 5);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        DocumentCreationService service =
+                new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+        assertFalse(result.path("version_consistent").asBoolean());
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithoutEventId() throws Exception {
+        assertPendingStatusEventRejected("eventId", null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithNonUuidEventId() throws Exception {
+        assertPendingStatusEventRejected("eventId", "not-a-uuid");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithShortenedUuidGroups() throws Exception {
+        // Сокращённые группы: UUID.fromString() такое принимает, канонический формат 8-4-4-4-12 обязателен
+        assertPendingStatusEventRejected("eventId", "1-1-1-1-1");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithoutTimestamp() throws Exception {
+        assertPendingStatusEventRejected("timestamp", null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithInvalidTimestamp() throws Exception {
+        assertPendingStatusEventRejected("timestamp", "not-a-date");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithNonStringFromStatus() throws Exception {
+        assertPendingStatusEventRejected("fromStatus", 42);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithoutToStatus() throws Exception {
+        assertPendingStatusEventRejected("toStatus", null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithUnknownToStatus() throws Exception {
+        // "archived" явно запрещён спецификацией как статус документа
+        assertPendingStatusEventRejected("toStatus", "archived");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithoutActorType() throws Exception {
+        assertPendingStatusEventRejected("actorType", null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithInvalidActorType() throws Exception {
+        assertPendingStatusEventRejected("actorType", "user");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithoutPageVersion() throws Exception {
+        assertPendingStatusEventRejected("pageVersion", null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingStatusEventWithStringPageVersion() throws Exception {
+        // Строка "7" не должна неявно конвертироваться в 7
+        assertPendingStatusEventRejected("pageVersion", "7");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsNonObjectPendingStatusEvent() throws Exception {
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        metadata.put("pendingStatusEvent", "draft");
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        DocumentCreationService service =
+                new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(
+                IOException.class,
+                () -> service.getDocumentMetadata(PAGE_ID)
+        );
+
+        assertTrue(exception.getMessage().contains("pendingStatusEvent"));
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingPublicationWithoutOperationId() throws Exception {
+        assertPendingPublicationRejected("operationId", null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPendingPublicationWithNonStringOperationId() throws Exception {
+        assertPendingPublicationRejected("operationId", 12345);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsNonObjectPendingPublication() throws Exception {
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        metadata.put("pendingPublication", "DOCS");
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        DocumentCreationService service =
+                new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(
+                IOException.class,
+                () -> service.getDocumentMetadata(PAGE_ID)
+        );
+
+        assertTrue(exception.getMessage().contains("pendingPublication"));
+    }
+
+    private static void assertPendingStatusEventRejected(String field, Object value) throws Exception {
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        ObjectNode event = (ObjectNode) metadata.get("pendingStatusEvent");
+        if (value == null) {
+            event.remove(field);
+        } else if (value instanceof String text) {
+            event.put(field, text);
+        } else if (value instanceof Integer number) {
+            event.put(field, number);
+        }
+
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        DocumentCreationService service =
+                new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(
+                IOException.class,
+                () -> service.getDocumentMetadata(PAGE_ID)
+        );
+
+        assertTrue(exception.getMessage().contains(field));
+    }
+
+    private static void assertPendingPublicationRejected(String field, Object value) throws Exception {
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = validMetadata();
+        ObjectNode publication = (ObjectNode) metadata.get("pendingPublication");
+        if (value == null) {
+            publication.remove(field);
+        } else if (value instanceof String text) {
+            publication.put(field, text);
+        } else if (value instanceof Integer number) {
+            publication.put(field, number);
+        }
+
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        DocumentCreationService service =
+                new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(
+                IOException.class,
+                () -> service.getDocumentMetadata(PAGE_ID)
+        );
+
+        assertTrue(exception.getMessage().contains(field));
+    }
+
     private static void assertInvalidPageVersionRejected(String versionJson) {
         FakeClient client = new FakeClient();
         client.addRawPage(PAGE_ID, versionJson);
@@ -349,17 +536,21 @@ class DocumentCreationServiceGetMetadataTest {
         metadata.put("createdAt", "2026-11-22T10:00:00Z");
         metadata.put("updatedAt", "2026-11-22T10:00:00Z");
 
-        metadata.set(
-                "pendingStatusEvent",
-                MAPPER.createObjectNode()
-                        .put("status", "draft")
-        );
+        // Событие соответствует схеме §6 спецификации: eventId (UUID), timestamp (ISO-8601 UTC),
+        // fromStatus (null при создании), toStatus, actorType, pageVersion
+        ObjectNode pendingEvent = MAPPER.createObjectNode();
+        pendingEvent.put("eventId", "3f2c1a4e-8b6d-4e5f-9a7c-1d2e3f4a5b6c");
+        pendingEvent.put("timestamp", "2026-11-22T10:00:00Z");
+        pendingEvent.putNull("fromStatus");
+        pendingEvent.put("toStatus", "draft");
+        pendingEvent.put("actorType", "ai");
+        pendingEvent.put("pageVersion", 7);
+        metadata.set("pendingStatusEvent", pendingEvent);
 
-        metadata.set(
-                "pendingPublication",
-                MAPPER.createObjectNode()
-                        .put("targetSpaceKey", "DOCS")
-        );
+        // §8 спецификации называет только operationId; имена остальных полей не утверждены
+        ObjectNode pendingPublication = MAPPER.createObjectNode();
+        pendingPublication.put("operationId", "pub-0123456789abcdef");
+        metadata.set("pendingPublication", pendingPublication);
 
         return metadata;
     }

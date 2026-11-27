@@ -11,6 +11,7 @@ import org.example.model.CreateDocumentResult;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -20,6 +21,10 @@ public final class DocumentCreationService {
     public static final String HISTORY_PROPERTY = "ai-document-status-history";
     public static final String TEMPLATE_PROPERTY = "ai-document-template";
     private static final Pattern TEMPLATE_TYPE = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
+    // Канонический формат UUID 8-4-4-4-12: UUID.fromString() принимает и сокращённые группы (например "1-1-1-1-1")
+    private static final Pattern CANONICAL_UUID = Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+    private static final Set<String> KNOWN_STATUSES = Set.of("draft", "review", "approved", "published", "rejected");
 
     private final ConfluenceClient client;
     private final ContentPropertyService properties;
@@ -462,23 +467,15 @@ public final class DocumentCreationService {
             result.put("page_id", pageId);
             result.set("document_metadata", documentProperty.value());
             
-            // Проверяем наличие незавершенных операций и валидируем их типы
+            // Незавершённые операции уже валидированы в validateDocumentMetadata; при наличии возвращаем их в ответе
             JsonNode pendingStatusEvent = documentProperty.value().get("pendingStatusEvent");
             JsonNode pendingPublication = documentProperty.value().get("pendingPublication");
             
             if (pendingStatusEvent != null) {
-                // Проверяем, что значение является JSON объектом
-                if (!pendingStatusEvent.isObject()) {
-                    throw new IOException("Invalid document metadata: pendingStatusEvent must be a JSON object");
-                }
                 result.set("pending_status_event", pendingStatusEvent);
             }
             
             if (pendingPublication != null) {
-                // Проверяем, что значение является JSON объектом
-                if (!pendingPublication.isObject()) {
-                    throw new IOException("Invalid document metadata: pendingPublication must be a JSON object");
-                }
                 result.set("pending_publication", pendingPublication);
             }
             
@@ -584,15 +581,7 @@ public final class DocumentCreationService {
         }
         
         // Проверка допустимых значений статуса (по спецификации) - исключаем archived
-        String[] validStatuses = {"draft", "review", "approved", "published", "rejected"};
-        boolean isValidStatus = false;
-        for (String valid : validStatuses) {
-            if (valid.equals(status.asText())) {
-                isValidStatus = true;
-                break;
-            }
-        }
-        if (!isValidStatus && !status.isNull()) {
+        if (!KNOWN_STATUSES.contains(status.asText())) {
             throw new IOException("Invalid document metadata: status '" + status.asText() + "' is not supported");
         }
         
@@ -655,5 +644,100 @@ public final class DocumentCreationService {
         } catch (Exception e) {
             throw new IOException("Invalid document metadata: updatedAt is not a valid ISO-8601 date", e);
         }
+
+        // Временные поля незавершённых операций (§2.1): валидируются только при наличии.
+        // Явный JSON null не является допустимым значением — после завершения операции поле должно быть удалено
+        JsonNode pendingStatusEvent = metadata.get("pendingStatusEvent");
+        if (pendingStatusEvent != null) {
+            validatePendingStatusEvent(pendingStatusEvent);
+        }
+
+        JsonNode pendingPublication = metadata.get("pendingPublication");
+        if (pendingPublication != null) {
+            validatePendingPublication(pendingPublication);
+        }
+    }
+
+    /**
+     * Валидирует незавершённое событие статуса по схеме события из §6 спецификации:
+     * eventId (UUID), timestamp (ISO 8601 UTC), fromStatus (строка или null), toStatus,
+     * actorType ("ai" | "user-confirmed"), pageVersion (целое); actorId и reason — необязательные строки.
+     */
+    private void validatePendingStatusEvent(JsonNode event) throws IOException {
+        if (!event.isObject()) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent must be a JSON object");
+        }
+
+        JsonNode eventId = event.get("eventId");
+        if (eventId == null || !eventId.isTextual() || !isUuid(eventId.textValue())) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.eventId must be a UUID string");
+        }
+
+        JsonNode timestamp = event.get("timestamp");
+        if (timestamp == null || !timestamp.isTextual()) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.timestamp must be an ISO-8601 date string");
+        }
+        try {
+            Instant.parse(timestamp.textValue());
+        } catch (Exception e) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.timestamp is not a valid ISO-8601 date", e);
+        }
+
+        JsonNode fromStatus = event.get("fromStatus");
+        if (fromStatus != null && !fromStatus.isNull()
+                && (!fromStatus.isTextual() || !KNOWN_STATUSES.contains(fromStatus.textValue()))) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.fromStatus must be a known status or null");
+        }
+
+        JsonNode toStatus = event.get("toStatus");
+        if (toStatus == null || !toStatus.isTextual() || !KNOWN_STATUSES.contains(toStatus.textValue())) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.toStatus must be a known status");
+        }
+
+        JsonNode actorType = event.get("actorType");
+        if (actorType == null || !actorType.isTextual()
+                || (!"ai".equals(actorType.textValue()) && !"user-confirmed".equals(actorType.textValue()))) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.actorType must be 'ai' or 'user-confirmed'");
+        }
+
+        JsonNode pageVersion = event.get("pageVersion");
+        if (pageVersion == null) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.pageVersion is missing");
+        }
+        int versionValue = requireIntInRange(pageVersion, "pendingStatusEvent.pageVersion");
+        if (versionValue < 1) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.pageVersion must be positive");
+        }
+
+        // actorId и reason — необязательные (§6); при наличии проверяем только тип
+        JsonNode actorId = event.get("actorId");
+        if (actorId != null && !actorId.isNull() && !actorId.isTextual()) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.actorId must be a string when present");
+        }
+
+        JsonNode reason = event.get("reason");
+        if (reason != null && !reason.isNull() && !reason.isTextual()) {
+            throw new IOException("Invalid document metadata: pendingStatusEvent.reason must be a string when present");
+        }
+    }
+
+    /**
+     * Валидирует незавершённую операцию публикации по §8 спецификации.
+     * Спецификация называет только operationId; имена остальных полей (исходное/целевое расположение,
+     * этап операции, время начала) не утверждены, поэтому проверяется наличие непустого строкового operationId.
+     */
+    private void validatePendingPublication(JsonNode publication) throws IOException {
+        if (!publication.isObject()) {
+            throw new IOException("Invalid document metadata: pendingPublication must be a JSON object");
+        }
+
+        JsonNode operationId = publication.get("operationId");
+        if (operationId == null || !operationId.isTextual() || operationId.textValue().isBlank()) {
+            throw new IOException("Invalid document metadata: pendingPublication.operationId must be a non-empty string");
+        }
+    }
+
+    private static boolean isUuid(String value) {
+        return CANONICAL_UUID.matcher(value).matches();
     }
 }
