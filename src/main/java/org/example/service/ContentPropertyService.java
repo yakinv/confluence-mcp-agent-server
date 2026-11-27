@@ -6,8 +6,8 @@ import com.fasterxml.jackson.databind.node.BigIntegerNode;
 import com.fasterxml.jackson.databind.node.IntNode;
 import com.fasterxml.jackson.databind.node.LongNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.example.ConfluenceClient;
 import org.example.model.ContentPropertyRecord;
+import org.example.ConfluenceGateway;
 
 import java.io.IOException;
 import java.math.BigInteger;
@@ -15,14 +15,14 @@ import java.math.BigInteger;
 /** Reads and writes Confluence Content Properties with explicit optimistic locking. */
 public final class ContentPropertyService {
 
-    private final ConfluenceClient client;
+    private final ConfluenceGateway client;
     private final ObjectMapper mapper;
 
-    public ContentPropertyService(ConfluenceClient client) {
+    public ContentPropertyService(ConfluenceGateway client) {
         this(client, new ObjectMapper());
     }
 
-    ContentPropertyService(ConfluenceClient client, ObjectMapper mapper) {
+    ContentPropertyService(ConfluenceGateway client, ObjectMapper mapper) {
         this.client = client;
         this.mapper = mapper;
     }

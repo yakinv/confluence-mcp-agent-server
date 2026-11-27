@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceApiException;
-import org.example.ConfluenceClient;
+import org.example.ConfluenceGateway;
 import org.example.model.ContentPropertyRecord;
 import org.example.model.CreateDocumentResult;
 
@@ -27,20 +27,23 @@ public final class DocumentCreationService {
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
     private static final Set<String> KNOWN_STATUSES = Set.of("draft", "review", "approved", "published", "rejected");
 
-    private final ConfluenceClient client;
+    private final ConfluenceGateway client;
     private final ContentPropertyService properties;
     private final ObjectMapper mapper;
     private final String draftsParentId;
 
-    public DocumentCreationService(ConfluenceClient client) {
+    public DocumentCreationService(ConfluenceGateway client) {
         this(client, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), new ObjectMapper());
     }
 
-    public DocumentCreationService(ConfluenceClient client, String draftsParentId) {
+    public DocumentCreationService(ConfluenceGateway client, String draftsParentId) {
         this(client, draftsParentId, new ObjectMapper());
     }
 
-    DocumentCreationService(ConfluenceClient client, String draftsParentId, ObjectMapper mapper) {
+    DocumentCreationService(
+            ConfluenceGateway client,
+            String draftsParentId,
+            ObjectMapper mapper) {
         this.client = client;
         this.properties = new ContentPropertyService(client);
         this.mapper = mapper;
@@ -517,7 +520,7 @@ public final class DocumentCreationService {
     /**
      * Вспомогательный метод для тестирования - возвращает клиент для доступа к createdProperties
      */
-    public ConfluenceClient getClient() {
+    public ConfluenceGateway getClient() {
         return client;
     }
 

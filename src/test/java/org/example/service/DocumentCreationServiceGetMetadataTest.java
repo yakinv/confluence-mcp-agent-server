@@ -6,7 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceApiException;
-import org.example.ConfluenceClient;
+import org.example.ConfluenceGateway;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -1005,7 +1005,7 @@ class DocumentCreationServiceGetMetadataTest {
         return metadata;
     }
 
-    private static class FakeClient extends ConfluenceClient {
+    private static class FakeClient implements ConfluenceGateway {
 
         private final Map<String, String> properties = new HashMap<>();
 
@@ -1014,7 +1014,6 @@ class DocumentCreationServiceGetMetadataTest {
         private boolean propertyIOException;
 
         FakeClient() {
-            super();
         }
 
         void addPage(String pageId, int version) {
@@ -1093,6 +1092,26 @@ class DocumentCreationServiceGetMetadataTest {
             }
 
             return response;
+        }
+
+        @Override
+        public String createPage(String payload) {
+            throw new UnsupportedOperationException("Not used in metadata tests");
+        }
+
+        @Override
+        public String createContentProperty(String pageId, String payload) {
+            throw new UnsupportedOperationException("Not used in metadata tests");
+        }
+
+        @Override
+        public String updateContentProperty(String pageId, String key, String payload) {
+            throw new UnsupportedOperationException("Not used in metadata tests");
+        }
+
+        @Override
+        public String absoluteConfluenceUrl(String url) {
+            throw new UnsupportedOperationException("Not used in metadata tests");
         }
     }
 }

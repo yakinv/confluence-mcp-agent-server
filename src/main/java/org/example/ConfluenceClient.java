@@ -14,7 +14,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 
 /** Small HTTP client for the Confluence Data Center REST API. */
-public class ConfluenceClient {
+public class ConfluenceClient implements ConfluenceGateway {
 
     private static final Logger log = LoggerFactory.getLogger(ConfluenceClient.class);
 

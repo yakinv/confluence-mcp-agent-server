@@ -1,22 +1,28 @@
-# Bitbucket Pipelines: сборка и unit-тесты на каждый push в main и на каждый pull request.
-# Интеграционные тесты отключены по умолчанию (запускаются только при CONFLUENCE_INTEGRATION_TEST=true).
+# Bitbucket Pipelines: build and unit tests
 image: maven:3.9-eclipse-temurin-21
 
 pipelines:
   branches:
     main:
       - step:
-          name: Build and test
+          name: Build and unit tests
           caches:
             - maven
           script:
+            - export CONFLUENCE_INTEGRATION_TEST=false
             - mvn -B clean package
+
   pull-requests:
-    base:
-      - main:
-          - step:
-              name: Build and test
-              caches:
-                - maven
-              script:
-                - mvn -B clean package
+    '**':
+      - step:
+          name: Build and unit tests (PR to main)
+          caches:
+            - maven
+          script:
+            - |
+              if [ "$BITBUCKET_PR_DESTINATION_BRANCH" != "main" ]; then
+                echo "Skipping: PR destination is not main"
+                exit 0
+              fi
+            - export CONFLUENCE_INTEGRATION_TEST=false
+            - mvn -B clean package
