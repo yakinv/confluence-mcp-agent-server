@@ -605,6 +605,179 @@ class DocumentCreationServiceGetMetadataTest {
         assertTrue(exception.getMessage().contains("pendingPublication"));
     }
 
+    // ==================== P1: условная валидация approved/published (§2.1) ====================
+
+    @Test
+    void getDocumentMetadataAcceptsApprovedWithRequiredFields() throws Exception {
+        // status=approved с обязательными approvedPageVersion и approvedAt — успех (§2.1)
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, approvedMetadata());
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+        assertEquals("approved", result.path("status").asText());
+    }
+
+    @Test
+    void getDocumentMetadataRejectsApprovedWithoutApprovedPageVersion() throws Exception {
+        assertApprovalFieldRejected("approved", "approvedPageVersion", null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsApprovedWithoutApprovedAt() throws Exception {
+        assertApprovalFieldRejected("approved", "approvedAt", null);
+    }
+
+    @Test
+    void getDocumentMetadataAcceptsPublishedWithRequiredFields() throws Exception {
+        // status=published с обязательными approvedPageVersion, approvedAt и publishedAt — успех (§2.1)
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, publishedMetadata());
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+        assertEquals("published", result.path("status").asText());
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPublishedWithoutApprovedPageVersion() throws Exception {
+        assertApprovalFieldRejected("published", "approvedPageVersion", null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPublishedWithoutApprovedAt() throws Exception {
+        assertApprovalFieldRejected("published", "approvedAt", null);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPublishedWithoutPublishedAt() throws Exception {
+        assertApprovalFieldRejected("published", "publishedAt", null);
+    }
+
+    @Test
+    void getDocumentMetadataAcceptsDraftWithoutApprovalFields() throws Exception {
+        // Для draft поля одобрения/публикации необязательны (§2.1) — успех без них
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadataWithStatus("draft"));
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+        assertEquals("draft", result.path("status").asText());
+    }
+
+    @Test
+    void getDocumentMetadataAcceptsReviewWithoutApprovalFields() throws Exception {
+        // Для review поля одобрения/публикации необязательны (§2.1) — успех без них
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadataWithStatus("review"));
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        JsonNode result = service.getDocumentMetadata(PAGE_ID);
+
+        assertTrue(result.path("is_managed_document").asBoolean());
+        assertEquals("review", result.path("status").asText());
+    }
+
+    @Test
+    void getDocumentMetadataRejectsApprovedWithStringApprovedPageVersion() throws Exception {
+        // Строка "5" не должна неявно конвертироваться в 5 (как у currentPageVersion)
+        assertApprovalFieldRejected("approved", "approvedPageVersion", "5");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsApprovedWithIntegralDoubleApprovedPageVersion() throws Exception {
+        // 5.0 — дробный тип, должен отклоняться даже при целом значении
+        assertApprovalFieldRejected("approved", "approvedPageVersion", 5.0);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsApprovedWithZeroApprovedPageVersion() throws Exception {
+        assertApprovalFieldRejected("approved", "approvedPageVersion", 0);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsApprovedWithNegativeApprovedPageVersion() throws Exception {
+        assertApprovalFieldRejected("approved", "approvedPageVersion", -3);
+    }
+
+    @Test
+    void getDocumentMetadataRejectsApprovedWithInvalidApprovedAt() throws Exception {
+        assertApprovalFieldRejected("approved", "approvedAt", "not-a-date");
+    }
+
+    @Test
+    void getDocumentMetadataRejectsPublishedWithInvalidPublishedAt() throws Exception {
+        assertApprovalFieldRejected("published", "publishedAt", "2026-13-45T99:99:99Z");
+    }
+
+    /**
+     * Метаданные с заданным статусом и без pendingStatusEvent: успешные сценарии
+     * не зависят от P1-проверок истории, а ошибки валидации метаданных
+     * проверяются до сверки с историей.
+     */
+    private static ObjectNode metadataWithStatus(String status) {
+        ObjectNode metadata = validMetadata();
+        metadata.put("status", status);
+        metadata.remove("pendingStatusEvent");
+        return metadata;
+    }
+
+    /** Метаданные со статусом approved и обязательными полями (§2.1). */
+    private static ObjectNode approvedMetadata() {
+        ObjectNode metadata = metadataWithStatus("approved");
+        metadata.put("approvedPageVersion", 5);
+        metadata.put("approvedAt", "2026-11-23T09:30:00Z");
+        return metadata;
+    }
+
+    /** Метаданные со статусом published и обязательными полями (§2.1). */
+    private static ObjectNode publishedMetadata() {
+        ObjectNode metadata = approvedMetadata();
+        metadata.put("status", "published");
+        metadata.put("publishedAt", "2026-11-24T12:00:00Z");
+        return metadata;
+    }
+
+    private static void assertApprovalFieldRejected(String status, String field, Object value)
+            throws Exception {
+        FakeClient client = new FakeClient();
+        client.addPage(PAGE_ID, 7);
+
+        ObjectNode metadata = "published".equals(status) ? publishedMetadata() : approvedMetadata();
+        if (value == null) {
+            metadata.remove(field);
+        } else if (value instanceof String text) {
+            metadata.put(field, text);
+        } else if (value instanceof Double number) {
+            metadata.put(field, number);
+        } else if (value instanceof Long number) {
+            metadata.put(field, number);
+        } else {
+            metadata.put(field, (Integer) value);
+        }
+
+        client.addProperty(PAGE_ID, DOCUMENT_PROPERTY, metadata);
+
+        DocumentCreationService service = new DocumentCreationService(client, "917505");
+
+        IOException exception = assertThrows(IOException.class, () -> service.getDocumentMetadata(PAGE_ID));
+        assertTrue(exception.getMessage().contains(field));
+    }
+
     private static void assertPendingStatusEventRejected(String field, Object value) throws Exception {
         FakeClient client = new FakeClient();
         client.addPage(PAGE_ID, 7);

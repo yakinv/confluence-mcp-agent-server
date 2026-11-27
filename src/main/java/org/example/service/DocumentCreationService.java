@@ -587,7 +587,47 @@ public final class DocumentCreationService {
         if (!KNOWN_STATUSES.contains(status.asText())) {
             throw new IOException("Invalid document metadata: status '" + status.asText() + "' is not supported");
         }
-        
+
+        // Условная валидация полей одобрения/публикации (§2.1): обязательны при status=approved/published,
+        // для остальных статусов необязательны. Явный JSON null — некорректное значение (как у других
+        // обязательных полей), а не отсутствие поля.
+        if ("approved".equals(status.asText()) || "published".equals(status.asText())) {
+            JsonNode approvedPageVersion = metadata.get("approvedPageVersion");
+            if (approvedPageVersion == null) {
+                throw new IOException("Invalid document metadata: approvedPageVersion is missing");
+            }
+
+            // Строгая проверка типа - только JSON-целое, помещающееся в диапазон int
+            int approvedPageVersionValue = requireIntInRange(approvedPageVersion, "approvedPageVersion");
+            if (approvedPageVersionValue < 1) {
+                throw new IOException("Invalid document metadata: approvedPageVersion must be positive");
+            }
+
+            JsonNode approvedAt = metadata.get("approvedAt");
+            if (approvedAt == null || !approvedAt.isTextual()) {
+                throw new IOException("Invalid document metadata: approvedAt is missing or not a string");
+            }
+
+            try {
+                Instant.parse(approvedAt.asText());
+            } catch (Exception e) {
+                throw new IOException("Invalid document metadata: approvedAt is not a valid ISO-8601 date", e);
+            }
+
+            if ("published".equals(status.asText())) {
+                JsonNode publishedAt = metadata.get("publishedAt");
+                if (publishedAt == null || !publishedAt.isTextual()) {
+                    throw new IOException("Invalid document metadata: publishedAt is missing or not a string");
+                }
+
+                try {
+                    Instant.parse(publishedAt.asText());
+                } catch (Exception e) {
+                    throw new IOException("Invalid document metadata: publishedAt is not a valid ISO-8601 date", e);
+                }
+            }
+        }
+
         JsonNode templatePageId = metadata.get("templatePageId");
         if (templatePageId == null || !templatePageId.isTextual() || templatePageId.asText().isEmpty()) {
             throw new IOException("Invalid document metadata: templatePageId is missing, not a string or empty");
