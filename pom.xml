@@ -113,6 +113,7 @@
                         <configuration>
                             <includes>
                                 <include>**/ConfluenceCreateDocumentIT.java</include>
+                                <include>**/ConfluenceUpdateDocumentIT.java</include>
                             </includes>
                         </configuration>
                         <executions>
