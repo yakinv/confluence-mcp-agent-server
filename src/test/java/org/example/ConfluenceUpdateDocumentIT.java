@@ -98,8 +98,8 @@ class ConfluenceUpdateDocumentIT {
                 "update_page");
 
         assertTrue(updated.path("updated").asBoolean(), "update_page must report a real update: " + updated);
-        assertFalse(updated.path("dryRun").asBoolean(true), "update_page must report a real update: " + updated);
-        assertEquals(pageId, updated.path("pageId").asText(), "update_page must echo the page id: " + updated);
+        assertFalse(updated.path("dry_run").asBoolean(true), "update_page must report a real update: " + updated);
+        assertEquals(pageId, updated.path("page_id").asText(), "update_page must echo the page id: " + updated);
         int v1 = updated.path("version").asInt(-1);
         assertEquals(v0 + 1, v1, "update_page must increment the page version by exactly one");
 
@@ -176,8 +176,9 @@ class ConfluenceUpdateDocumentIT {
         assertEquals(pageId, diagnostic.path("page_id").asText());
         assertFalse(diagnostic.path("retryable").asBoolean(true), "The existing contract marks this outcome as non-retryable");
         int v2 = v1 + 1;
-        assertEquals(v2, diagnostic.path("returned_version").asInt(-1),
-                "The diagnostic must report the version returned by Confluence for the page update: " + diagnostic);
+        assertEquals(v2, diagnostic.path("details").path("returned_version").asInt(-1),
+                "The diagnostic must report the version returned by Confluence in details.returned_version: " + diagnostic);
+        assertTrue(diagnostic.has("details"), "Diagnostic extras must be nested under details{}: " + diagnostic);
 
         // The page update itself succeeded (partial state) — exactly one PUT, no blind retry.
         JsonNode afterPartial = MAPPER.readTree(client.getPage(pageId));

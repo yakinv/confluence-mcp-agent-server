@@ -160,6 +160,10 @@ Remove-Item Env:CONFLUENCE_INTEGRATION_TEST
 ```
 
 
+Ответ инструмента — JSON в snake_case: `updated`, `dry_run` (фактический режим вызова), `page_id`, `title`, `space_key`, `version` (новая версия страницы; при dry-run — предполагаемая следующая), `url`, `message`.
+
+При ошибке обновления управляемого документа инструмент возвращает диагностический JSON с флагом ошибки. Верхний уровень содержит только `error_code`, `message`, `page_id` (если применимо), `retryable` и объект `details` с дополнительными данными (например, `returned_version` при `METADATA_SYNC_FAILED`). Прочие ошибки возвращаются как обычный текст.
+
 Для проверки обновления на реальном сервере запусти `ConfluenceUpdatePageIntegrationTest` в IDEA с теми же тестовыми переменными окружения (`CONFLUENCE_TEST_DRAFTS_PARENT_ID`, а не production `CONFLUENCE_DRAFTS_PARENT_ID`). Тест создаёт страницу в `CONFLUENCE_TEST_SPACE_KEY`, обновляет её, повторно читает страницу и проверяет содержимое и номер версии. Он оставляет страницу в Confluence. Из терминала: `mvn -Dtest=ConfluenceUpdatePageIntegrationTest test`.
 
 
@@ -173,6 +177,8 @@ Remove-Item Env:CONFLUENCE_INTEGRATION_TEST
 ### Создание страниц и управляемых документов
 
 `create_page` создаёт обычную страницу Confluence без метаданных жизненного цикла ИИ-документов. Его прежний контракт с `title`, `space_key`, `content` и `dry_run` сохранён.
+
+Ответ инструмента — JSON в snake_case: `created`, `dry_run` (фактический режим вызова), `page_id` (`null` при dry-run), `title`, `space_key`, `version` (`null` при dry-run), `url` (`null`, если Confluence не вернул ссылку), `message`. При `dry_run=true`: `created=false`; при создании: `created=true`, `dry_run=false`.
 
 `create_document` создаёт управляемый ИИ-документ и принимает:
 

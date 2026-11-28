@@ -416,8 +416,11 @@ public class ConfluenceMcpServer {
                             diagnostic.put("page_id", e.pageId());
                         }
                         diagnostic.put("retryable", false);
-                        for (Map.Entry<String, Object> entry : e.details().entrySet()) {
-                            diagnostic.set(entry.getKey(), mapper.valueToTree(entry.getValue()));
+                        if (!e.details().isEmpty()) {
+                            ObjectNode details = diagnostic.putObject("details");
+                            for (Map.Entry<String, Object> entry : e.details().entrySet()) {
+                                details.set(entry.getKey(), mapper.valueToTree(entry.getValue()));
+                            }
                         }
                         return McpSchema.CallToolResult.builder()
                                 .content(List.of(McpSchema.TextContent.builder(diagnostic.toString()).build()))

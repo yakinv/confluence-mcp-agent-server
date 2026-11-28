@@ -71,7 +71,7 @@ public final class PageService {
 
         if (dryRun) {
             return new CreatePageResult(
-                    false, null, title, spaceKey, null, null,
+                    false, true, null, title, spaceKey, null, null,
                     "Validation successful. No page was created.");
         }
 
@@ -101,7 +101,7 @@ public final class PageService {
         String url = webui.isBlank() ? null : client.absoluteConfluenceUrl(webui);
 
         return new CreatePageResult(
-                true, id, returnedTitle, returnedSpaceKey, version, url,
+                true, false, id, returnedTitle, returnedSpaceKey, version, url,
                 "Page created successfully.");
     }
 
