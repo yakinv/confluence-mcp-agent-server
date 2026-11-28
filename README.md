@@ -106,11 +106,13 @@ mvn -Dtest=DocumentPreparationIntegrationTest test
 Тест создаёт настоящую страницу и обновляет её, поэтому оставляет тестовый документ в пространстве `MCPTEST`. Содержимое документа формируется детерминированно в самом тесте: это проверяет интеграцию Confluence API и сервисов, но не оценивает, насколько LLM следует инструкциям шаблона.
 
 
-### Интеграционный тест управляемого документа (`create_document`)
+### Сквозной интеграционный тест управляемого документа (`create_document`)
 
-`ConfluenceCreateDocumentIntegrationTest` проверяет `create_document` на реальном Confluence. Он выбирает активный шаблон из `CONFLUENCE_TEST_TEMPLATES_ROOT_ID`, проверяет успешный `dry_run`, проверяет отказ при устаревшей версии шаблона, затем создаёт управляемый документ под `CONFLUENCE_TEST_DRAFTS_PARENT_ID`.
+`ConfluenceCreateDocumentIT` проверяет реальный сценарий через MCP-обработчики инструментов `create_document` и `get_document_metadata`, обращаясь к настоящему Confluence без HTTP-моков. Тест выбирает активный шаблон из `CONFLUENCE_TEST_TEMPLATES_ROOT_ID`, проверяет `dry_run` и отказ при устаревшей версии шаблона, затем создаёт один управляемый документ под `CONFLUENCE_TEST_DRAFTS_PARENT_ID`.
 
-После создания тест повторно читает страницу и обе Content Properties (`ai-document` и `ai-document-status-history`). Проверяются тип документа, версия шаблона, версия страницы, статус `draft`, начальное событие `null → draft` и отсутствие `pendingStatusEvent` после успешного завершения.
+После создания тест проверяет страницу и Content Properties (`ai-document` и `ai-document-status-history`), вызывает `get_document_metadata` и проверяет `is_managed_document=true`, `version_consistent=true`, `history_consistent=true`, статус `draft`, обязательные поля метаданных и начальное событие `null → draft`. Созданная страница не удаляется.
+
+Тест запускается только Maven-профилем `integration` через Failsafe. Обычный `mvn test` и стандартный CI-вызов `mvn -B clean package` этот класс не запускают. Для дополнительной защиты требуется явный флаг `CONFLUENCE_INTEGRATION_TEST=true`. Профиль запускает unit-тесты через Surefire и только этот сквозной тест через Failsafe; прочие существующие `*IntegrationTest` в этом профиле исключены.
 
 Используются те же переменные окружения, что и для `DocumentPreparationIntegrationTest`:
 
@@ -123,13 +125,17 @@ CONFLUENCE_BASE_URL=http://localhost:8090
 CONFLUENCE_TOKEN=<действующий PAT>
 ```
 
-`CONFLUENCE_TEST_TEMPLATE_TYPE` необязательна и позволяет выбрать шаблон определённого типа. В IntelliJ IDEA запусти `ConfluenceCreateDocumentIntegrationTest` как JUnit-тест с этими переменными. Из терминала:
+`CONFLUENCE_TEST_TEMPLATE_TYPE` необязательна и позволяет выбрать шаблон определённого типа. Дополнительно тест проверяет, что каталог шаблонов и корень черновиков находятся в `CONFLUENCE_TEST_SPACE_KEY` и не совпадают с обычными корнями `CONFLUENCE_TEMPLATES_ROOT_ID` / `CONFLUENCE_DRAFTS_PARENT_ID`, если те заданы.
 
-```bash
-mvn -Dtest=ConfluenceCreateDocumentIntegrationTest test
+В PowerShell задай перечисленные выше переменные окружения, затем выполни:
+
+```powershell
+$env:CONFLUENCE_INTEGRATION_TEST = "true"
+mvn -Pintegration verify
+Remove-Item Env:CONFLUENCE_INTEGRATION_TEST
 ```
 
-Тест создаёт один настоящий документ и оставляет его в тестовом пространстве `MCPTEST` для ручной проверки. Повторные запуски создают новые страницы с уникальными заголовками. Без `CONFLUENCE_INTEGRATION_TEST=true` тест пропускается и не обращается к Confluence.
+В IntelliJ IDEA можно запустить `ConfluenceCreateDocumentIT` как JUnit-тест с теми же переменными окружения, однако для проверки именно Maven-профиля используй команду `mvn -Pintegration verify`. Повторные запуски создают новые страницы с UUID в заголовке. Без `CONFLUENCE_INTEGRATION_TEST=true` Failsafe обнаружит тест, но JUnit пропустит его без обращения к Confluence.
 
 
 ## Обновление страницы (`update_page`)

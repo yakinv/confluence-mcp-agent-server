@@ -342,7 +342,7 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createCreateDocumentTool(
+    static McpServerFeatures.SyncToolSpecification createCreateDocumentTool(
             DocumentCreationService documentCreationService) {
         ObjectMapper mapper = new ObjectMapper();
         Map<String, Object> schema = Map.of(
@@ -516,7 +516,7 @@ private static McpSchema.CallToolResult failure(Exception e) {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createGetDocumentMetadataTool(
+    static McpServerFeatures.SyncToolSpecification createGetDocumentMetadataTool(
             DocumentCreationService documentCreationService) {
         ObjectMapper mapper = new ObjectMapper();
         Map<String, Object> schema = Map.of(
