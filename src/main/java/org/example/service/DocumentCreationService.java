@@ -64,17 +64,17 @@ public final class DocumentCreationService {
             templatePage = readPage(templatePageId, "template");
         } catch (IOException e) {
             return error("TEMPLATE_UNAVAILABLE", "The selected template page is unavailable or could not be read.",
-                    isRetryable(e), null, title, null, templatePageId, null, null);
+                    isRetryable(e), title, null, templatePageId, null, null);
         }
         if (!"page".equals(templatePage.path("type").asText())) {
             return error("TEMPLATE_UNAVAILABLE", "The selected template is not a Confluence page.",
-                    false, null, title, null, templatePageId, null, null);
+                    false, title, null, templatePageId, null, null);
         }
         int actualTemplateVersion = requiredPageVersion(templatePage, "template");
         if (actualTemplateVersion != expectedTemplatePageVersion) {
             return error("TEMPLATE_VERSION_CHANGED",
                     "The template changed after its instructions were read. Read it again and prepare the document again.",
-                    false, null, title, null, templatePageId, actualTemplateVersion,
+                    false, title, null, templatePageId, actualTemplateVersion,
                     details("expected_version", expectedTemplatePageVersion,
                             "actual_version", actualTemplateVersion));
         }
@@ -85,22 +85,22 @@ public final class DocumentCreationService {
         } catch (ConfluenceApiException e) {
             if (e.statusCode() == 404) {
                 return error("INVALID_TEMPLATE_METADATA", "The selected page has no ai-document-template metadata.",
-                        false, null, title, null, templatePageId, actualTemplateVersion, null);
+                        false, title, null, templatePageId, actualTemplateVersion, null);
             }
             if (e.statusCode() == 403) {
                 return error("TEMPLATE_UNAVAILABLE", "The selected template is unavailable.",
-                        false, null, title, null, templatePageId, actualTemplateVersion, null);
+                        false, title, null, templatePageId, actualTemplateVersion, null);
             }
             throw e;
         }
         JsonNode templateValue = templateMetadata.value();
         if (!isValidTemplateMetadata(templateValue)) {
             return error("INVALID_TEMPLATE_METADATA", "Template metadata is invalid or uses an unsupported schema version.",
-                    false, null, title, null, templatePageId, actualTemplateVersion, null);
+                    false, title, null, templatePageId, actualTemplateVersion, null);
         }
         if (!templateValue.path("active").asBoolean()) {
             return error("TEMPLATE_INACTIVE", "The selected template is inactive.",
-                    false, null, title, null, templatePageId, actualTemplateVersion, null);
+                    false, title, null, templatePageId, actualTemplateVersion, null);
         }
         String documentType = templateValue.path("templateType").asText();
 
@@ -111,14 +111,14 @@ public final class DocumentCreationService {
             parent = readPage(parentId, "configured drafts parent");
         } catch (RuntimeException | IOException e) {
             return error("DRAFTS_PARENT_UNAVAILABLE", safeMessage(e), isRetryable(e),
-                    null, title, null, templatePageId, actualTemplateVersion, null);
+                    title, null, templatePageId, actualTemplateVersion, null);
         }
         String actualParentId = parent.path("id").asText("");
         String spaceKey = parent.path("space").path("key").asText("");
         if (!"page".equals(parent.path("type").asText())
                 || !parentId.equals(actualParentId) || spaceKey.isBlank()) {
             return error("DRAFTS_PARENT_UNAVAILABLE", "Could not verify the configured drafts parent page and its space.",
-                    false, null, title, null, templatePageId, actualTemplateVersion, null);
+                    false, title, null, templatePageId, actualTemplateVersion, null);
         }
 
         if (dryRun) {
@@ -136,13 +136,13 @@ public final class DocumentCreationService {
             latestTemplatePage = readPage(templatePageId, "template");
         } catch (IOException e) {
             return error("TEMPLATE_UNAVAILABLE", "The selected template became unavailable immediately before creation.",
-                    isRetryable(e), null, title, spaceKey, templatePageId, actualTemplateVersion, null);
+                    isRetryable(e), title, spaceKey, templatePageId, actualTemplateVersion, null);
         }
         int latestTemplateVersion = requiredPageVersion(latestTemplatePage, "template");
         if (latestTemplateVersion != expectedTemplatePageVersion) {
             return error("TEMPLATE_VERSION_CHANGED",
                     "The template changed immediately before creation. Read it again and prepare the document again.",
-                    false, null, title, spaceKey, templatePageId, latestTemplateVersion,
+                    false, title, spaceKey, templatePageId, latestTemplateVersion,
                     details("expected_version", expectedTemplatePageVersion,
                             "actual_version", latestTemplateVersion));
         }
@@ -151,20 +151,20 @@ public final class DocumentCreationService {
             latestMetadata = properties.get(templatePageId, TEMPLATE_PROPERTY);
         } catch (ConfluenceApiException e) {
             return error("TEMPLATE_UNAVAILABLE", "The selected template metadata became unavailable.",
-                    false, null, title, spaceKey, templatePageId, latestTemplateVersion, null);
+                    false, title, spaceKey, templatePageId, latestTemplateVersion, null);
         }
         JsonNode latestValue = latestMetadata.value();
         if (!isValidTemplateMetadata(latestValue)) {
             return error("INVALID_TEMPLATE_METADATA", "Template metadata is invalid or uses an unsupported schema version.",
-                    false, null, title, spaceKey, templatePageId, latestTemplateVersion, null);
+                    false, title, spaceKey, templatePageId, latestTemplateVersion, null);
         }
         if (!latestValue.path("active").asBoolean()) {
             return error("TEMPLATE_INACTIVE", "The selected template was deactivated before creation.",
-                    false, null, title, spaceKey, templatePageId, latestTemplateVersion, null);
+                    false, title, spaceKey, templatePageId, latestTemplateVersion, null);
         }
         if (!documentType.equals(latestValue.path("templateType").asText())) {
             return error("TEMPLATE_VERSION_CHANGED", "The template metadata changed after preparation. Read the template again and prepare the document again.",
-                    false, null, title, spaceKey, templatePageId, latestTemplateVersion,
+                    false, title, spaceKey, templatePageId, latestTemplateVersion,
                     details("expected_template_type", documentType,
                             "actual_template_type", latestValue.path("templateType").asText()));
         }
@@ -207,14 +207,14 @@ public final class DocumentCreationService {
             }
             if (e instanceof ConfluenceApiException api && api.statusCode() < 500) {
                 // Детерминированный HTTP-отказ: страница не была создана.
-                return error("PAGE_CREATION_FAILED", safeMessage(e), false, null,
+                return error("PAGE_CREATION_FAILED", safeMessage(e), false,
                         title, spaceKey, templatePageId, actualTemplateVersion,
                         details("creation_outcome_may_be_uncertain", false));
             }
             // Таймаут или сетевая ошибка: страница могла быть создана.
             return error("PAGE_CREATION_OUTCOME_UNKNOWN",
                     safeMessage(e) + " The page may or may not exist; absence from Confluence search is not proof it was not created (search indexing is asynchronous).",
-                    false, null,
+                    false,
                     title, spaceKey, templatePageId, actualTemplateVersion,
                     details("creation_outcome_may_be_uncertain", true,
                             "failed_step", "create_page",
@@ -413,9 +413,9 @@ public final class DocumentCreationService {
     }
 
     private static CreateDocumentResult error(String code, String message, boolean retryable,
-                                              String pageId, String title, String spaceKey,
+                                              String title, String spaceKey,
                                               String templateId, Integer templateVersion, Object details) {
-        return new CreateDocumentResult(false, false, pageId, title == null ? null : title.trim(),
+        return new CreateDocumentResult(false, false, null, title == null ? null : title.trim(),
                 spaceKey, null, null, templateId, templateVersion, null,
                 false, false, code, message, retryable, details);
     }

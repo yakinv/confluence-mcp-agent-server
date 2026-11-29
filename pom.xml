@@ -33,6 +33,14 @@
             <version>${mcp.version}</version>
         </dependency>
 
+        <!-- Jackson is used directly (ObjectMapper/JsonNode) but arrives transitively from
+             mcp-json-jackson2; declare it explicitly to pin the effective version. -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>2.22.4</version>
+        </dependency>
+
         <!-- Unit tests -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -94,8 +102,8 @@
             <id>integration</id>
             <build>
                 <plugins>
-                    <!-- Keep the existing opt-in *IntegrationTest classes out of this
-                         focused profile; unit tests still run with Surefire. -->
+                    <!-- Unit tests still run with Surefire; all integration classes are
+                         excluded from Surefire so that Failsafe runs each one exactly once. -->
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-surefire-plugin</artifactId>
@@ -111,9 +119,10 @@
                         <artifactId>maven-failsafe-plugin</artifactId>
                         <version>3.5.2</version>
                         <configuration>
+                            <!-- All six integration classes: two *IT and four *IntegrationTest -->
                             <includes>
-                                <include>**/ConfluenceCreateDocumentIT.java</include>
-                                <include>**/ConfluenceUpdateDocumentIT.java</include>
+                                <include>**/*IT.java</include>
+                                <include>**/*IntegrationTest.java</include>
                             </includes>
                         </configuration>
                         <executions>

@@ -196,6 +196,47 @@ class DocumentCreationServiceTest {
     }
 
     @Test
+    void templateInactiveErrorDoesNotCarryPageId() throws Exception {
+        FakeClient client = new FakeClient();
+        client.templateMetadataValue = "{\"schemaVersion\":1,"
+                + "\"templateType\":\"function-description\","
+                + "\"description\":\"Function specification\",\"active\":false}";
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("TEMPLATE_INACTIVE", result.error_code());
+        assertNull(result.page_id(), "error-результат не должен содержать page_id");
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
+    void draftsParentUnavailableErrorDoesNotCarryPageId() throws Exception {
+        FakeClient client = new FakeClient();
+        var result = new DocumentCreationService(client, "not-a-number").createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("DRAFTS_PARENT_UNAVAILABLE", result.error_code());
+        assertNull(result.page_id(), "error-результат не должен содержать page_id");
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
+    void invalidTemplateMetadataErrorDoesNotCarryPageId() throws Exception {
+        FakeClient client = new FakeClient();
+        client.templateMetadataValue = "{\"templateType\":\"function-description\","
+                + "\"description\":\"Function specification\",\"active\":true}";
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("INVALID_TEMPLATE_METADATA", result.error_code());
+        assertNull(result.page_id(), "error-результат не должен содержать page_id");
+        assertEquals(0, client.pageCreateCount);
+    }
+
+    @Test
     void acceptsValidPositiveTemplatePageVersion() throws Exception {
         // По умолчанию шаблон возвращает version.number = 7 — корректная положительная версия принимается
         FakeClient client = new FakeClient();
