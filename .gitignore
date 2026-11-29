@@ -42,3 +42,4 @@ build/
 ### Veai ###
 .neo/
 /run-confluence-mcp.bat
+.veai/
