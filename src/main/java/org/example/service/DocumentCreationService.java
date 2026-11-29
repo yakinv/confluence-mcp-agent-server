@@ -59,24 +59,109 @@ public final class DocumentCreationService {
             boolean dryRun) throws IOException, InterruptedException {
         validateArguments(title, templatePageId, expectedTemplatePageVersion, content);
 
+        TemplateLoad template = loadTemplate(title, templatePageId, expectedTemplatePageVersion);
+        if (template.error() != null) {
+            return template.error();
+        }
+
+        ParentLoad parent = resolveDraftsParent(title, templatePageId, template.version());
+        if (parent.error() != null) {
+            return parent.error();
+        }
+
+        if (dryRun) {
+            return new CreateDocumentResult(false, true, null, title.trim(), parent.spaceKey(),
+                    null, "draft", templatePageId, template.version(), null,
+                    false, false, null,
+                    "Validation successful. No page or metadata was created.", false,
+                    details("drafts_parent_id", parent.parentId(), "document_type", template.documentType()));
+        }
+
+        CreateDocumentResult verification = verifyTemplateUnchanged(
+                title, parent.spaceKey(), templatePageId, expectedTemplatePageVersion,
+                template.version(), template.documentType());
+        if (verification != null) {
+            return verification;
+        }
+
+        PageCreation created = createManagedPage(title, parent.spaceKey(), parent.parentId(), content,
+                templatePageId, template.version());
+        if (created.error() != null) {
+            return created.error();
+        }
+
+        String now = Instant.now().toString();
+        String eventId = UUID.randomUUID().toString();
+        ObjectNode event = buildInitialEvent(now, eventId, created.pageVersion());
+        ObjectNode documentValue = buildDocumentMetadata(
+                event, template.documentType(), templatePageId, template.version(), created.pageVersion(), now);
+
+        CreateDocumentResult writeFailure = writeInitialProperties(
+                created.pageId(), title, parent.spaceKey(), created.pageVersion(),
+                templatePageId, template.version(), created.pageUrl(), event, documentValue, eventId);
+        if (writeFailure != null) {
+            return writeFailure;
+        }
+
+        return new CreateDocumentResult(true, true, created.pageId(), title.trim(), parent.spaceKey(),
+                created.pageVersion(), "draft", templatePageId, template.version(), created.pageUrl(),
+                true, true, null, "Managed AI document created successfully.", false,
+                details("document_type", template.documentType(), "initial_event_id", eventId));
+    }
+
+    /** Результат фазы: либо готовый ответ-ошибка, либо версия шаблона и тип документа. */
+    private record TemplateLoad(CreateDocumentResult error, int version, String documentType) {
+        static TemplateLoad ok(int version, String documentType) {
+            return new TemplateLoad(null, version, documentType);
+        }
+
+        static TemplateLoad fail(CreateDocumentResult error) {
+            return new TemplateLoad(error, 0, null);
+        }
+    }
+
+    /** Результат фазы: либо готовый ответ-ошибка, либо родительская страница черновиков и пространство. */
+    private record ParentLoad(CreateDocumentResult error, String parentId, String spaceKey) {
+        static ParentLoad ok(String parentId, String spaceKey) {
+            return new ParentLoad(null, parentId, spaceKey);
+        }
+
+        static ParentLoad fail(CreateDocumentResult error) {
+            return new ParentLoad(error, null, null);
+        }
+    }
+
+    /** Результат фазы: либо готовый ответ (partial/error), либо идентификатор и версия созданной страницы. */
+    private record PageCreation(CreateDocumentResult error, String pageId, Integer pageVersion, String pageUrl) {
+        static PageCreation ok(String pageId, Integer pageVersion, String pageUrl) {
+            return new PageCreation(null, pageId, pageVersion, pageUrl);
+        }
+
+        static PageCreation fail(CreateDocumentResult error) {
+            return new PageCreation(error, null, null, null);
+        }
+    }
+
+    private TemplateLoad loadTemplate(String title, String templatePageId, int expectedTemplatePageVersion)
+            throws IOException, InterruptedException {
         final JsonNode templatePage;
         try {
             templatePage = readPage(templatePageId, "template");
         } catch (IOException e) {
-            return error("TEMPLATE_UNAVAILABLE", "The selected template page is unavailable or could not be read.",
-                    isRetryable(e), title, null, templatePageId, null, null);
+            return TemplateLoad.fail(error("TEMPLATE_UNAVAILABLE", "The selected template page is unavailable or could not be read.",
+                    isRetryable(e), title, null, templatePageId, null, null));
         }
         if (!"page".equals(templatePage.path("type").asText())) {
-            return error("TEMPLATE_UNAVAILABLE", "The selected template is not a Confluence page.",
-                    false, title, null, templatePageId, null, null);
+            return TemplateLoad.fail(error("TEMPLATE_UNAVAILABLE", "The selected template is not a Confluence page.",
+                    false, title, null, templatePageId, null, null));
         }
         int actualTemplateVersion = requiredPageVersion(templatePage, "template");
         if (actualTemplateVersion != expectedTemplatePageVersion) {
-            return error("TEMPLATE_VERSION_CHANGED",
+            return TemplateLoad.fail(error("TEMPLATE_VERSION_CHANGED",
                     "The template changed after its instructions were read. Read it again and prepare the document again.",
                     false, title, null, templatePageId, actualTemplateVersion,
                     details("expected_version", expectedTemplatePageVersion,
-                            "actual_version", actualTemplateVersion));
+                            "actual_version", actualTemplateVersion)));
         }
 
         ContentPropertyRecord templateMetadata;
@@ -84,53 +169,54 @@ public final class DocumentCreationService {
             templateMetadata = properties.get(templatePageId, TEMPLATE_PROPERTY);
         } catch (ConfluenceApiException e) {
             if (e.statusCode() == 404) {
-                return error("INVALID_TEMPLATE_METADATA", "The selected page has no ai-document-template metadata.",
-                        false, title, null, templatePageId, actualTemplateVersion, null);
+                return TemplateLoad.fail(error("INVALID_TEMPLATE_METADATA", "The selected page has no ai-document-template metadata.",
+                        false, title, null, templatePageId, actualTemplateVersion, null));
             }
             if (e.statusCode() == 403) {
-                return error("TEMPLATE_UNAVAILABLE", "The selected template is unavailable.",
-                        false, title, null, templatePageId, actualTemplateVersion, null);
+                return TemplateLoad.fail(error("TEMPLATE_UNAVAILABLE", "The selected template is unavailable.",
+                        false, title, null, templatePageId, actualTemplateVersion, null));
             }
             throw e;
         }
         JsonNode templateValue = templateMetadata.value();
         if (!isValidTemplateMetadata(templateValue)) {
-            return error("INVALID_TEMPLATE_METADATA", "Template metadata is invalid or uses an unsupported schema version.",
-                    false, title, null, templatePageId, actualTemplateVersion, null);
+            return TemplateLoad.fail(error("INVALID_TEMPLATE_METADATA", "Template metadata is invalid or uses an unsupported schema version.",
+                    false, title, null, templatePageId, actualTemplateVersion, null));
         }
         if (!templateValue.path("active").asBoolean()) {
-            return error("TEMPLATE_INACTIVE", "The selected template is inactive.",
-                    false, title, null, templatePageId, actualTemplateVersion, null);
+            return TemplateLoad.fail(error("TEMPLATE_INACTIVE", "The selected template is inactive.",
+                    false, title, null, templatePageId, actualTemplateVersion, null));
         }
         String documentType = templateValue.path("templateType").asText();
+        return TemplateLoad.ok(actualTemplateVersion, documentType);
+    }
 
+    private ParentLoad resolveDraftsParent(String title, String templatePageId, int actualTemplateVersion)
+            throws InterruptedException {
         final String parentId;
         final JsonNode parent;
         try {
             parentId = requireDraftsParentId();
             parent = readPage(parentId, "configured drafts parent");
         } catch (RuntimeException | IOException e) {
-            return error("DRAFTS_PARENT_UNAVAILABLE", safeMessage(e), isRetryable(e),
-                    title, null, templatePageId, actualTemplateVersion, null);
+            return ParentLoad.fail(error("DRAFTS_PARENT_UNAVAILABLE", safeMessage(e), isRetryable(e),
+                    title, null, templatePageId, actualTemplateVersion, null));
         }
         String actualParentId = parent.path("id").asText("");
         String spaceKey = parent.path("space").path("key").asText("");
         if (!"page".equals(parent.path("type").asText())
                 || !parentId.equals(actualParentId) || spaceKey.isBlank()) {
-            return error("DRAFTS_PARENT_UNAVAILABLE", "Could not verify the configured drafts parent page and its space.",
-                    false, title, null, templatePageId, actualTemplateVersion, null);
+            return ParentLoad.fail(error("DRAFTS_PARENT_UNAVAILABLE", "Could not verify the configured drafts parent page and its space.",
+                    false, title, null, templatePageId, actualTemplateVersion, null));
         }
+        return ParentLoad.ok(parentId, spaceKey);
+    }
 
-        if (dryRun) {
-            return new CreateDocumentResult(false, true, null, title.trim(), spaceKey,
-                    null, "draft", templatePageId, actualTemplateVersion, null,
-                    false, false, null,
-                    "Validation successful. No page or metadata was created.", false,
-                    details("drafts_parent_id", parentId, "document_type", documentType));
-        }
-
-        // Re-read both the page version and metadata immediately before creation. Content
-        // Properties can change independently of the Confluence page version.
+    // Re-read both the page version and metadata immediately before creation. Content
+    // Properties can change independently of the Confluence page version.
+    private CreateDocumentResult verifyTemplateUnchanged(
+            String title, String spaceKey, String templatePageId, int expectedTemplatePageVersion,
+            int actualTemplateVersion, String documentType) throws IOException, InterruptedException {
         final JsonNode latestTemplatePage;
         try {
             latestTemplatePage = readPage(templatePageId, "template");
@@ -168,7 +254,12 @@ public final class DocumentCreationService {
                     details("expected_template_type", documentType,
                             "actual_template_type", latestValue.path("templateType").asText()));
         }
+        return null;
+    }
 
+    private PageCreation createManagedPage(
+            String title, String spaceKey, String parentId, String content,
+            String templatePageId, int actualTemplateVersion) {
         String pageId = null;
         String pageUrl = null;
         Integer pageVersion = null;
@@ -190,29 +281,29 @@ public final class DocumentCreationService {
             pageVersion = created.path("version").path("number").isInt()
                     ? created.path("version").path("number").intValue() : null;
             if (pageVersion == null || pageVersion < 1) {
-                return partial(pageId, title, spaceKey, null, templatePageId,
+                return PageCreation.fail(partial(pageId, title, spaceKey, null, templatePageId,
                         actualTemplateVersion, null, false, false,
                         "PAGE_VERSION_UNAVAILABLE", new IOException(
                                 "The page was created, but Confluence did not return its version"),
-                        "extract_page_version", null);
+                        "extract_page_version", null));
             }
             String webui = created.path("_links").path("webui").asText("");
             pageUrl = webui.isBlank() ? null : client.absoluteConfluenceUrl(webui);
         } catch (Exception e) {
             if (pageId != null && pageId.matches("\\d+")) {
-                return partial(pageId, title, spaceKey, pageVersion, templatePageId,
+                return PageCreation.fail(partial(pageId, title, spaceKey, pageVersion, templatePageId,
                         actualTemplateVersion, pageUrl, false, false,
                         "PAGE_RESPONSE_PROCESSING_FAILED", e,
-                        "process_creation_response", null);
+                        "process_creation_response", null));
             }
             if (e instanceof ConfluenceApiException api && api.statusCode() < 500) {
                 // Детерминированный HTTP-отказ: страница не была создана.
-                return error("PAGE_CREATION_FAILED", safeMessage(e), false,
+                return PageCreation.fail(error("PAGE_CREATION_FAILED", safeMessage(e), false,
                         title, spaceKey, templatePageId, actualTemplateVersion,
-                        details("creation_outcome_may_be_uncertain", false));
+                        details("creation_outcome_may_be_uncertain", false)));
             }
             // Таймаут или сетевая ошибка: страница могла быть создана.
-            return error("PAGE_CREATION_OUTCOME_UNKNOWN",
+            return PageCreation.fail(error("PAGE_CREATION_OUTCOME_UNKNOWN",
                     safeMessage(e) + " The page may or may not exist; absence from Confluence search is not proof it was not created (search indexing is asynchronous).",
                     false,
                     title, spaceKey, templatePageId, actualTemplateVersion,
@@ -221,11 +312,12 @@ public final class DocumentCreationService {
                             "drafts_parent_page_id", parentId,
                             "manual_check", "Wait at least the configured CONFLUENCE_REQUEST_TIMEOUT_SECONDS plus a margin, then list the child pages of drafts parent '"
                                     + parentId + "' with get_page and check candidates with get_document_metadata for an exact title match '" + title.trim()
-                                    + "'. A retry is allowed only if no candidate exists; never retry when a candidate or ambiguity remains."));
+                                    + "'. A retry is allowed only if no candidate exists; never retry when a candidate or ambiguity remains.")));
         }
+        return PageCreation.ok(pageId, pageVersion, pageUrl);
+    }
 
-        String now = Instant.now().toString();
-        String eventId = UUID.randomUUID().toString();
+    private ObjectNode buildInitialEvent(String now, String eventId, int pageVersion) {
         ObjectNode event = mapper.createObjectNode();
         event.put("eventId", eventId);
         event.put("timestamp", now);
@@ -233,7 +325,12 @@ public final class DocumentCreationService {
         event.put("toStatus", "draft");
         event.put("actorType", "ai");
         event.put("pageVersion", pageVersion);
+        return event;
+    }
 
+    private ObjectNode buildDocumentMetadata(
+            ObjectNode event, String documentType, String templatePageId, int actualTemplateVersion,
+            Integer pageVersion, String now) {
         ObjectNode documentValue = mapper.createObjectNode();
         documentValue.put("schemaVersion", 1);
         documentValue.put("documentType", documentType);
@@ -244,7 +341,13 @@ public final class DocumentCreationService {
         documentValue.put("createdAt", now);
         documentValue.put("updatedAt", now);
         documentValue.set("pendingStatusEvent", event.deepCopy());
+        return documentValue;
+    }
 
+    private CreateDocumentResult writeInitialProperties(
+            String pageId, String title, String spaceKey, Integer pageVersion,
+            String templatePageId, int actualTemplateVersion, String pageUrl,
+            ObjectNode event, ObjectNode documentValue, String eventId) {
         boolean metadataCreated = false;
         boolean historyCreated = false;
         try {
@@ -282,11 +385,7 @@ public final class DocumentCreationService {
                     "DOCUMENT_PENDING_EVENT_CLEANUP_FAILED", e,
                     "clear_pending_status_event", eventId);
         }
-
-        return new CreateDocumentResult(true, true, pageId, title.trim(), spaceKey,
-                pageVersion, "draft", templatePageId, actualTemplateVersion, pageUrl,
-                true, true, null, "Managed AI document created successfully.", false,
-                details("document_type", documentType, "initial_event_id", eventId));
+        return null;
     }
 
     private CreateDocumentResult partial(String pageId, String title, String spaceKey,
