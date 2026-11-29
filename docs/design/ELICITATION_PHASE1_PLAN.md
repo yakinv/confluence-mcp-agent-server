@@ -33,7 +33,9 @@
 
 2. `ConfirmationField.java` — record: `name`, `label`, `type` (`string`/`boolean`), `required`, `options` (List<String>, nullable).
 
-3. `ConfirmationRequest.java` — record: `operationType`, `pageId`, `pageTitle`, `spaceKey`, `fromStatus`, `toStatus`, `reason`, `pageVersion`, `consequences` (List<String>), `fields` (List<ConfirmationField>).
+3. `ConfirmationRequest.java` — record: `operationType`, `pageId`, `pageTitle`, `spaceKey`, `fromStatus`, `toStatus`, `reason`, `pageVersion`, `publicationTarget` (PublicationTarget, nullable), `consequences` (List<String>), `fields` (List<ConfirmationField>).
+
+   `PublicationTarget.java` — record: `spaceKey`, `parentPageId` (оба обязательны, не blank). Целевое расположение публикации — пара `(spaceKey, parentPageId)` (дизайн, разделы 4.3, 5.3, 11.1); для операций, не являющихся публикацией, поле `publicationTarget` равно null.
 
 4. `ConfirmationResult.java` — record:
    ```java
@@ -43,11 +45,13 @@
        String rawAction,              // исходный action SDK для диагностики (nullable)
        Map<String, Object> rawContent // исходный content SDK для диагностики (nullable)
    ) {
-       public static ConfirmationResult of(ConfirmationOutcome outcome) { ... } // content = Map.of()
+       public static ConfirmationResult of(ConfirmationOutcome outcome) { ... } // только для шести не-CONFIRMED исходов
        public boolean isConfirmed() { return outcome == ConfirmationOutcome.CONFIRMED; }
    }
    ```
    Контракт: `content` заполнен только при `CONFIRMED`; во всех остальных исходах — пустая карта. `rawAction`/`rawContent` — диагностические поля (дизайн, раздел 4), заполняются, если результат Elicitation получен.
+
+   **Инвариант `CONFIRMED`:** результат `CONFIRMED` может быть создан только при `rawAction == "accept"` И `content.decision == "confirm"`. Любая другая комбинация (включая `of(CONFIRMED)` без payload) отклоняется `IllegalArgumentException`. Остальные шесть исходов не имеют такого требования. Негативные тесты покрывают все варианты обхода (null/неверный `rawAction`, null/пустой/неверный `content.decision`, обход через фабрику и конструктор).
 
 5. `UserConfirmationProvider.java` — интерфейс:
    ```java
@@ -57,7 +61,7 @@
    ```
    Javadoc: реализация **не бросает исключений** — все ошибки становятся исходами `CONFIRMATION_UNAVAILABLE`/`CONFIRMATION_FAILED`/`CONFIRMATION_TIMEOUT`.
 
-Тест: `ConfirmationModelsTest` — неизменяемость полей, `content` пуст в не-CONFIRMED исходах, `isConfirmed()`.
+Тест: `ConfirmationModelsTest` — неизменяемость полей, `content` пуст в не-CONFIRMED исходах, `isConfirmed()`, инвариант `CONFIRMED` (только `rawAction="accept"` + `content.decision="confirm"`; негативные тесты на все варианты обхода), `PublicationTarget` (пара `spaceKey`/`parentPageId`, отклонение blank).
 
 ## 2. Адаптер `ElicitationConfirmationProvider` (единственный класс с зависимостью от SDK)
 
