@@ -201,6 +201,21 @@ class ElicitationConfirmationProviderTest {
     // --- transport failures ---
 
     @Test
+    void timeoutExceptionReturnsTimeoutAndDoesNotEscape() {
+        FakeTransport transport = new FakeTransport();
+        transport.exception = new ElicitationTimeoutException(
+                new java.util.concurrent.TimeoutException("Did not observe any item"));
+        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+
+        ConfirmationResult result = assertDoesNotThrow(() -> provider.confirm(request()));
+
+        assertEquals(ConfirmationOutcome.CONFIRMATION_TIMEOUT, result.outcome());
+        assertTrue(result.content().isEmpty());
+        assertNull(result.rawAction());
+        assertFalse(result.isConfirmed());
+    }
+
+    @Test
     void transportExceptionReturnsFailedAndDoesNotEscape() {
         FakeTransport transport = new FakeTransport();
         transport.exception = new RuntimeException("session closed");
@@ -211,6 +226,22 @@ class ElicitationConfirmationProviderTest {
         assertEquals(ConfirmationOutcome.CONFIRMATION_FAILED, result.outcome());
         assertTrue(result.content().isEmpty());
         assertNull(result.rawAction());
+        assertFalse(result.isConfirmed());
+    }
+
+    @Test
+    void mcpErrorReturnsFailedNotTimeout() {
+        // A client JSON-RPC error (abort / closed tab) must map to FAILED, not TIMEOUT.
+        FakeTransport transport = new FakeTransport();
+        transport.exception = new io.modelcontextprotocol.spec.McpError(
+                new io.modelcontextprotocol.spec.McpSchema.JSONRPCResponse.JSONRPCError(
+                        -32000, "Request aborted", null));
+        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+
+        ConfirmationResult result = assertDoesNotThrow(() -> provider.confirm(request()));
+
+        assertEquals(ConfirmationOutcome.CONFIRMATION_FAILED, result.outcome());
+        assertTrue(result.content().isEmpty());
         assertFalse(result.isConfirmed());
     }
 

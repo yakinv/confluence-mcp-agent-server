@@ -23,9 +23,12 @@ interface ElicitationTransport {
      *
      * @param request form elicitation request
      * @return the client's elicitation result
-     * @throws Exception any transport-level failure (abort, closed session,
-     *                   timeout, protocol error); the provider maps it to an
-     *                   outcome and never lets it escape
+     * @throws ElicitationTimeoutException the SDK request timeout expired while
+     *         waiting for the client's response; the provider maps it to
+     *         {@code CONFIRMATION_TIMEOUT}
+     * @throws Exception any other transport-level failure (abort, closed session,
+     *                   protocol error); the provider maps it to
+     *                   {@code CONFIRMATION_FAILED}
      */
     McpSchema.ElicitResult createElicitation(McpSchema.ElicitFormRequest request) throws Exception;
 }

@@ -11,12 +11,15 @@ import java.util.Map;
  *
  * <p>Order of operations: capability check → elicitation call → result
  * mapping. The provider never throws: a missing capability becomes
- * {@code CONFIRMATION_UNAVAILABLE} (the transport is not called), and any
- * transport exception becomes {@code CONFIRMATION_FAILED}.
+ * {@code CONFIRMATION_UNAVAILABLE} (the transport is not called), an SDK
+ * request timeout ({@link ElicitationTimeoutException}) becomes
+ * {@code CONFIRMATION_TIMEOUT}, and any other transport exception becomes
+ * {@code CONFIRMATION_FAILED}.
  *
- * <p>Timeout recognition is intentionally <b>not</b> implemented here
- * (deferred to Stage 2B): no exception type or message is inspected, so a
- * timeout currently surfaces as {@code CONFIRMATION_FAILED}.
+ * <p>Timeout recognition is by exception type only: the transport seam
+ * normalizes the SDK's timeout into {@link ElicitationTimeoutException}, and
+ * this provider maps that type to {@code CONFIRMATION_TIMEOUT}. No exception
+ * message is ever inspected.
  */
 public final class ElicitationConfirmationProvider implements UserConfirmationProvider {
 
@@ -50,6 +53,8 @@ public final class ElicitationConfirmationProvider implements UserConfirmationPr
         try {
             McpSchema.ElicitResult result = transport.createElicitation(buildElicitation(request));
             return mapResult(result);
+        } catch (ElicitationTimeoutException e) {
+            return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_TIMEOUT);
         } catch (Exception e) {
             return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_FAILED);
         }
