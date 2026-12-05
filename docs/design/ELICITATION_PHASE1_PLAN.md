@@ -1,7 +1,26 @@
 # План реализации Phase 1: инфраструктура подтверждения (Elicitation)
 
-Статус: план к реализации (обновлён по итогам сверки с фактическим API SDK 2.2.0).
+Статус: **Phase 1 (Stage 1 + 2A + 2B) — ЗАВЕРШЕНА.** Stage 3 (интеграция с операциями) — **НЕ НАЧАТ.**
 Исходные документы: `ELICITATION_CONFIRMATION_DESIGN.md` (редакция 4), `ELICITATION_PHASE0_REPORT.md`.
+
+## Сводка статусов
+
+| Этап | Статус |
+|---|---|
+| Stage 1 — модели и контракт подтверждения | **ЗАВЕРШЁН** |
+| Stage 2A — транспорт и провайдер | **ЗАВЕРШЁН** |
+| Stage 2B — распознавание timeout | **ЗАВЕРШЁН** |
+| Конфигурация timeout (`CONFLUENCE_ELICITATION_TIMEOUT_SECONDS`) | **ОТЛОЖЕН** (отдельная будущая задача) |
+| Параллельность (общий `Semaphore`) | **НЕ НАЧАТ** |
+| Stage 3 — интеграция `UserConfirmationProvider` с операциями | **НЕ НАЧАТ** |
+
+Результат проверки: `mvn test` — **237 тестов, 0 ошибок, 0 провалов, 4 пропущено** (интеграционные тесты).
+
+Тесты пакета `org.example.confirmation`:
+- `ConfirmationModelsTest` — 27 тестов (Stage 1).
+- `ElicitResultDeserializationTest` — 3 теста (Stage 2A).
+- `ElicitationConfirmationProviderTest` — 17 тестов (Stage 2A + 2B).
+- `ExchangeElicitationTransportTest` — 3 теста (Stage 2B).
 
 ## 0. Факты SDK 2.2.0, зафиксированные при подготовке (javap по mcp-core-2.2.0.jar)
 
@@ -13,7 +32,7 @@
 - `McpServer.SyncSpecification` имеет `requestTimeout(Duration)` — глобальный таймаут ожидания ответа клиента на запросы сервера (включая elicitation).
 - SDK-дефолт при отсутствии `action` в JSON: `CANCEL` (с WARN-логом «missing required field 'action'... using default 'cancel'»).
 
-## 1. Модели и контракт (без SDK)
+## 1. Stage 1 — модели и контракт (без SDK) — **ЗАВЕРШЁН**
 
 Пакет `org.example.confirmation`, файлы:
 
@@ -51,6 +70,8 @@
    ```
    Контракт: `content` заполнен только при `CONFIRMED`; во всех остальных исходах — пустая карта. `rawAction`/`rawContent` — диагностические поля (дизайн, раздел 4), заполняются, если результат Elicitation получен.
 
+   Фабрика `of(outcome)` доступна для шести не-CONFIRMED исходов: `DECLINED_BY_USER`, `CANCELLED_BY_USER`, `CONFIRMATION_INCOMPLETE`, `CONFIRMATION_UNAVAILABLE`, `CONFIRMATION_FAILED`, `CONFIRMATION_TIMEOUT`.
+
    **Инвариант `CONFIRMED`:** результат `CONFIRMED` может быть создан только при `rawAction == "accept"` И `content.decision == "confirm"`. Любая другая комбинация (включая `of(CONFIRMED)` без payload) отклоняется `IllegalArgumentException`. Остальные шесть исходов не имеют такого требования. Негативные тесты покрывают все варианты обхода (null/неверный `rawAction`, null/пустой/неверный `content.decision`, обход через фабрику и конструктор).
 
 5. `UserConfirmationProvider.java` — интерфейс:
@@ -61,9 +82,9 @@
    ```
    Javadoc: реализация **не бросает исключений** — все ошибки становятся исходами `CONFIRMATION_UNAVAILABLE`/`CONFIRMATION_FAILED`/`CONFIRMATION_TIMEOUT`.
 
-Тест: `ConfirmationModelsTest` — неизменяемость полей, `content` пуст в не-CONFIRMED исходах, `isConfirmed()`, инвариант `CONFIRMED` (только `rawAction="accept"` + `content.decision="confirm"`; негативные тесты на все варианты обхода), `PublicationTarget` (пара `spaceKey`/`parentPageId`, отклонение blank).
+Тест: `ConfirmationModelsTest` — **27 тестов**: неизменяемость полей, `content` пуст в не-CONFIRMED исходах, `isConfirmed()`, инвариант `CONFIRMED` (только `rawAction="accept"` + `content.decision="confirm"`; негативные тесты на все варианты обхода), `PublicationTarget` (пара `spaceKey`/`parentPageId`, отклонение blank).
 
-## 2. Адаптер `ElicitationConfirmationProvider` (единственный класс с зависимостью от SDK)
+## 2. Stage 2A — транспорт и провайдер — **ЗАВЕРШЁН**
 
 ### 2.1 Вынос SDK-вызова за внутренний интерфейс (решение по тестируемости)
 
@@ -77,48 +98,46 @@ interface ElicitationTransport {
 }
 ```
 
-- `ExchangeElicitationTransport` (production, в том же файле или отдельном) — реализация поверх `McpSyncServerExchange`:
+- `ExchangeElicitationTransport` (production, отдельный файл) — реализация поверх `McpSyncServerExchange`:
   - `supportsFormElicitation()`: `capabilities != null && capabilities.elicitation() != null && capabilities.elicitation().form() != null` (capability check по разделу 7.1 дизайна);
-  - `createElicitation(...)`: `exchange.createElicitation(request)`.
+  - `createElicitation(...)`: `exchange.createElicitation(request)` (в Stage 2B обёрнут в нормализацию timeout, см. раздел 3).
 - `ElicitationConfirmationProvider` зависит **только от `ElicitationTransport`** — никакого прямого обращения к `McpSyncServerExchange`.
 
-Тесты адаптера используют стаб `ElicitationTransport` (ручная реализация, без Mockito и без новых зависимостей).
+Тесты провайдера используют стаб `ElicitationTransport` (ручная реализация, без Mockito и без новых зависимостей).
 
-### 2.2 Логика адаптера
+### 2.2 Логика провайдера (фактическая реализация)
 
 ```java
-public class ElicitationConfirmationProvider implements UserConfirmationProvider {
+public final class ElicitationConfirmationProvider implements UserConfirmationProvider {
     private final ElicitationTransport transport;
-    private final Semaphore slots; // общий ограничитель параллельности (раздел 7.2)
 
     public ConfirmationResult confirm(ConfirmationRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Request must not be null");
+        }
         if (!transport.supportsFormElicitation()) {
             // capability не объявлен — отказ до вызова SDK, без записей
             return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_UNAVAILABLE);
         }
-        if (!slots.tryAcquire()) {
-            // превышен лимит ожидающих подтверждений — fail-closed
-            return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_UNAVAILABLE);
-        }
         try {
-            McpSchema.ElicitFormRequest elicitation = buildElicitation(request);
-            McpSchema.ElicitResult result = transport.createElicitation(elicitation);
+            McpSchema.ElicitResult result = transport.createElicitation(buildElicitation(request));
             return mapResult(result);
+        } catch (ElicitationTimeoutException e) {
+            return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_TIMEOUT);
         } catch (Exception e) {
-            // таймаут, транспорт, abort/закрытие вкладки — без записей
-            return ConfirmationResult.of(timeout(e) ? CONFIRMATION_TIMEOUT : CONFIRMATION_FAILED);
-        } finally {
-            slots.release();
+            return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_FAILED);
         }
     }
 }
 ```
 
-Порядок: capability check → слот → вызов SDK → маппинг. Ни один исход, кроме `CONFIRMED`, не приводит к изменениям.
+Порядок: capability check → вызов SDK → маппинг. Ни один исход, кроме `CONFIRMED`, не приводит к изменениям. Провайдер не бросает исключений наружу (кроме `IllegalArgumentException` на null-аргументы).
+
+> Примечание: в исходном плане (раздел 2.2) между capability check и вызовом SDK был общий `Semaphore`-лимит параллельности. **Он не реализован** — см. раздел 4.2.
 
 ### 2.3 Сборка `ElicitFormRequest`
 
-- `message` — человекочитаемое описание операции (page ID, название, пространство, from→to статус, версия, reason, последствия) по разделу 5.3 дизайна.
+- `message` — человекочитаемое описание операции (page ID, название, пространство, from→to статус, версия, reason, цель публикации, последствия) по разделу 5.3 дизайна.
 - `requestedSchema` — JSON Schema формы (раздел 5.1 дизайна):
   ```json
   {
@@ -139,72 +158,98 @@ public class ElicitationConfirmationProvider implements UserConfirmationProvider
 | `DECLINE` (с любым content) | `DECLINED_BY_USER` | пустая карта |
 | `CANCEL` (AFK, закрытие диалога) | `CANCELLED_BY_USER` | пустая карта |
 | `ACCEPT` без корректного `decision` (отсутствует, пусто, иное значение) | `CONFIRMATION_INCOMPLETE` | пустая карта |
-| таймаут ожидания (исключение таймаута) | `CONFIRMATION_TIMEOUT` | пустая карта |
+| таймаут ожидания (`ElicitationTimeoutException`) | `CONFIRMATION_TIMEOUT` | пустая карта |
 | другое исключение (транспорт, abort, закрытие вкладки) | `CONFIRMATION_FAILED` | пустая карта |
 | capability не объявлен | `CONFIRMATION_UNAVAILABLE` | пустая карта (SDK не вызывается) |
 
 `rawAction`/`rawContent` заполняются при любом полученном результате Elicitation (для диагностики).
 
-### 2.5 Таймаут
+**Статус маппинга:** в Stage 2A реализовано шесть достижимых исходов из семи (все, кроме `CONFIRMATION_TIMEOUT`); седьмой добавлен в Stage 2B (раздел 3).
 
-- `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` (default 120) добавляется в `ConfluenceConfig`.
-- Значение передаётся в `McpServer.sync(...).requestTimeout(...)` — глобальный таймаут ожидания ответа клиента (включая elicitation).
-- Точное поведение SDK по истечении (тип исключения, отмена pending-запроса) — **не утверждается**; покрывается тестом с медленным стабом и коротким лимитом (исход `CONFIRMATION_TIMEOUT`).
-- Запрет executor'а per call соблюдён: ожидание — нативный механизм SDK (`requestTimeout`), параллельность ограничена общим `Semaphore`.
+### 2.5 Тесты Stage 2A
 
-### 2.6 Параллельность
+- `ElicitationConfirmationProviderTest` — провайдер через стаб `ElicitationTransport`:
+  - capability отсутствует → `CONFIRMATION_UNAVAILABLE`, `createElicitation` не вызывается (стаб считает вызовы);
+  - `ACCEPT + decision=confirm` → `CONFIRMED` + content;
+  - `ACCEPT + decision=decline` → `DECLINED_BY_USER`;
+  - `DECLINE` → `DECLINED_BY_USER`;
+  - `CANCEL` → `CANCELLED_BY_USER`;
+  - `ACCEPT` с пустым/чужим content → `CONFIRMATION_INCOMPLETE`;
+  - стаб бросает `RuntimeException` → `CONFIRMATION_FAILED`;
+  - стаб бросает `McpError` (abort) → `CONFIRMATION_FAILED` (не `CONFIRMATION_TIMEOUT`);
+  - `content` пуст во всех исходах, кроме `CONFIRMED`;
+  - `rawAction`/`rawContent` заполнены при полученных результатах.
+- `ElicitResultDeserializationTest` — десериализация `{"action":"accept","content":{"decision":"confirm"}}` через `McpJsonDefaults.getMapper().readValue(json, ElicitResult.class)` → `Action.ACCEPT` (закрывает открытый вопрос lowercase→enum; при провале — фикс в маппинге адаптера, не в SDK).
 
-- Общий `Semaphore` (по умолчанию N=3, экспериментальный уровень Phase 0 F, не фиксированный лимит) на провайдере.
-- `tryAcquire()` без ожидания: превышение лимита → `CONFIRMATION_UNAVAILABLE` (fail-closed).
-- Лимит — конструкторный параметр (по умолчанию 3), чтобы тесты могли задать 1–2.
+## 3. Stage 2B — распознавание timeout — **ЗАВЕРШЁН**
 
-## 3. Тесты (JUnit Jupiter, без Mockito, без новых зависимостей)
+Задача: корректно распознавать истечение `requestTimeout` SDK при ожидании ответа клиента на elicitation и маппить его в `CONFIRMATION_TIMEOUT` (отдельно от `CONFIRMATION_FAILED`).
 
-1. `ConfirmationModelsTest` — модели и контракт (раздел 1).
-2. `ElicitResultDeserializationTest` — десериализация `{"action":"accept","content":{"decision":"confirm"}}` через `McpJsonDefaults.getMapper().readValue(json, ElicitResult.class)` → `Action.ACCEPT` (закрывает открытый вопрос lowercase→enum; при провале — фикс в маппинге адаптера, не в SDK).
-3. `ElicitationConfirmationProviderTest` — адаптер через стаб `ElicitationTransport`:
-   - capability отсутствует → `CONFIRMATION_UNAVAILABLE`, `createElicitation` не вызывается (стаб считает вызовы);
-   - `ACCEPT + decision=confirm` → `CONFIRMED` + content;
-   - `ACCEPT + decision=decline` → `DECLINED_BY_USER`;
-   - `DECLINE` → `DECLINED_BY_USER`;
-   - `CANCEL` → `CANCELLED_BY_USER`;
-   - `ACCEPT` с пустым/чужим content → `CONFIRMATION_INCOMPLETE`;
-   - стаб бросает `RuntimeException` → `CONFIRMATION_FAILED`;
-   - стаб бросает исключение таймаута → `CONFIRMATION_TIMEOUT`;
-   - `content` пуст во всех исходах, кроме `CONFIRMED`;
-   - `rawAction`/`rawContent` заполнены при полученных результатах.
-4. `ElicitationConcurrencyTest` — лимит 1–2 слота: первый вызов занимает слот (стаб блокируется), второй → `CONFIRMATION_UNAVAILABLE` без ожидания; после освобождения — снова доступен.
-5. `ConfluenceConfigTest` (расширение) — `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS`: default 120, кастомное значение, невалидные значения.
+### 3.1 Факт SDK, зафиксированный эмпирически (Reactor 3.9.0-RC1 из зависимостей)
 
-## 4. Изменения в существующем коде (минимальные)
+При истечении `requestTimeout` `McpSyncServerExchange.createElicitation` **не** бросает `java.util.concurrent.TimeoutException` напрямую. Поскольку это checked-исключение, `reactor.core.Exceptions.propagate()` оборачивает его в package-private `reactor.core.Exceptions.ReactiveException` (это `RuntimeException`), чья причина — `TimeoutException`. Цепочка: `ReactiveException → TimeoutException → null` (глубина 2).
 
-- `ConfluenceConfig.java` — поле `elicitationTimeoutSeconds` (env `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS`, default 120).
-- `ConfluenceMcpServer.java` — передать `config.elicitationTimeoutSeconds()` в `McpServer.sync(...).requestTimeout(...)`.
-- **Не изменяются**: `PageService`, `DocumentCreationService`, `TemplateService`, существующие инструменты, `pom.xml`.
-- Подключение подтверждения к операциям (`update_document_status`, `publish_document`) — **не входит** в Phase 1.
+### 3.2 Реализация
 
-## 5. Порядок реализации
+- `ElicitationTimeoutException.java` — **новый** типизированный `RuntimeException` в `org.example.confirmation`; единственный сигнал «таймаут SDK» на шве транспорта.
+- `ExchangeElicitationTransport.createElicitation` — ловит `RuntimeException`; если в цепочке причин есть `java.util.concurrent.TimeoutException` — перебрасывает `ElicitationTimeoutException`, иначе — исходное исключение.
+- `ElicitationConfirmationProvider.confirm` — `catch (ElicitationTimeoutException)` → `CONFIRMATION_TIMEOUT`; `catch (Exception)` → `CONFIRMATION_FAILED`.
 
-1. Модели + `UserConfirmationProvider` + `ConfirmationModelsTest`.
-2. `ElicitResultDeserializationTest` (закрывает открытый вопрос lowercase→enum).
-3. `ElicitationTransport` + `ExchangeElicitationTransport` + `ElicitationConfirmationProvider` + тесты адаптера (все исходы таблицы 2.4).
-4. `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` в `ConfluenceConfig` + `requestTimeout` в `ConfluenceMcpServer` + тест конфига.
-5. `Semaphore`-лимит + `ElicitationConcurrencyTest`.
-6. `mvn test` и `mvn package` — полный прогон без регрессий.
+### 3.3 Ключевое решение: распознавание по типу, не по тексту
 
-## 6. Критерии готовности Phase 1
+Таймаут определяется **только по типу исключения** в цепочке причин (`instanceof java.util.concurrent.TimeoutException`), текст сообщения нигде не читается. Это устойчиво к изменениям формулировок в Reactor/SDK.
 
-- Все тесты зелёные, `mvn package` собирается.
-- Семь исходов `ConfirmationOutcome` покрыты тестами; `content` заполнен только при `CONFIRMED`.
-- Capability check выполняется до вызова `createElicitation`; при отсутствии capability — `CONFIRMATION_UNAVAILABLE`.
-- Таймаут настраивается через `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` и передаётся в `requestTimeout`.
-- Параллельность ограничена общим `Semaphore`; превышение лимита — fail-closed.
-- `requestConfirmation`/`confirm` не бросает исключений наружу.
-- Поведение `create_document`, `create_page`, `update_page` не изменилось.
-- Живое тестирование VeAI UI остаётся открытым (не блокирует Phase 1).
+Защита обхода cause chain:
+- Ложные срабатывания исключены: в этой цепочке `TimeoutException` порождает только `Mono.timeout`; ошибки STDIO-транспорта (`RuntimeException` поверх `Sinks.EmissionException`), `McpError` (поверх `JSONRPCError`) и capability-проверка (`IllegalStateException`) не несут `TimeoutException` в cause chain.
+- Ложные отрицания исключены: SDK всегда выдаёт `ReactiveException(cause=TimeoutException)` (эмпирически подтверждено).
+- Защита от цикла: self-cycle (`cause == this`) обрабатывается `break`; фактическая глубина цепочки — 2 уровня, создаётся только SDK/Reactor.
 
-## 7. Открытые вопросы (сохраняются, не утверждаются)
+### 3.4 Тесты Stage 2B
 
-1. **Lowercase→enum** — закрывается тестом `ElicitResultDeserializationTest` (раздел 3.2).
-2. **Поведение SDK при истечении `requestTimeout`** — тип исключения и судьба pending-запроса не зафиксированы; покрывается тестом с медленным стабом.
-3. **N=3** — экспериментальный уровень параллельности (Phase 0 F), не фиксированный лимит; параметр настраивается.
+- `ElicitationConfirmationProviderTest` (+2 теста): стаб бросает `ElicitationTimeoutException` → `CONFIRMATION_TIMEOUT`; стаб бросает `McpError` (abort) → `CONFIRMATION_FAILED` (не `CONFIRMATION_TIMEOUT`).
+- `ExchangeElicitationTransportTest` — **новый**, 3 теста на реальном `McpServerSession` (без мока exchange) с коротким `requestTimeout` (300 мс) поверх фейкового `McpServerTransport`:
+  - транспорт никогда не отвечает → `ElicitationTimeoutException` с `TimeoutException` в cause chain;
+  - транспорт падает при отправке → исходная ошибка, **не** `ElicitationTimeoutException`;
+  - null-запрос → `IllegalArgumentException`.
+
+## 4. Отложенные / не начатые части
+
+### 4.1 Конфигурация timeout — **ОТЛОЖЕН**
+
+В исходном плане (раздел 2.5) предполагалось:
+- `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` (default 120) в `ConfluenceConfig`;
+- передача значения в `McpServer.sync(...).requestTimeout(...)`;
+- расширение `ConfluenceConfigTest`.
+
+**Фактически не реализовано.** `requestTimeout` остаётся стандартным значением SDK — **10 секунд**. `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` не существует. Увеличение timeout до 120 секунд — **отдельная будущая задача**, не включённая в Stage 2B. Распознавание timeout (Stage 2B) от этого не зависит: оно работает при любом значении `requestTimeout`.
+
+### 4.2 Параллельность (общий `Semaphore`) — **НЕ НАЧАТ**
+
+В исходном плане (раздел 2.6) предполагался общий `Semaphore` (по умолчанию N=3) на провайдере с `tryAcquire()` без ожидания (превышение лимита → `CONFIRMATION_UNAVAILABLE`, fail-closed) и `ElicitationConcurrencyTest`.
+
+**Фактически не реализован**: в пакете `org.example.confirmation` нет `Semaphore`, `ElicitationConcurrencyTest` отсутствует. Ограничение параллельности ожидающих подтверждений — отдельная будущая задача.
+
+## 5. Следующий этап: Stage 3 — **НЕ НАЧАТ**
+
+Интеграция `UserConfirmationProvider` с операциями `update_document_status` и `publish_document`:
+- вызов `confirm(...)` перед фактическим изменением статуса/публикацией;
+- применение только при исходе `CONFIRMED`; все остальные исходы — остановка без записей;
+- диагностика исхода в ответе инструмента.
+
+Пока не реализован. Инфраструктура (Stage 1 + 2A + 2B) готова к подключению.
+
+## 6. История решений и оставшиеся открытые вопросы
+
+### Решения
+
+- **Вынос SDK-вызова за `ElicitationTransport`** — из-за того, что `McpSyncServerExchange` — конкретный класс, неудобный для подмены в тестах. Провайдер зависит только от узкого интерфейса.
+- **Распознавание timeout по типу в cause chain** — SDK оборачивает checked `TimeoutException` в `ReactiveException`; надёжный сигнал — тип `TimeoutException` в цепочке причин, а не текст. Адаптер нормализует его в `ElicitationTimeoutException`.
+- **`ElicitationTimeoutException` — отдельный `RuntimeException`** — отличается от `McpError` (JSON-RPC ошибка клиента) и ошибок транспорта; служит типизированным контрактом на шве транспорта.
+- **`requestTimeout` не изменён в Stage 2B** — намеренно вынесен в отдельную задачу (раздел 4.1).
+- **Поведение SDK при истечении `requestTimeout`** — исследование завершено, поведение подтверждено исходниками и экспериментом (раздел 3.1): `ReactiveException(cause=TimeoutException)`, поздний ответ не принимается. Вопрос закрыт.
+
+### Оставшиеся открытые вопросы
+
+1. **N=3** — экспериментальный уровень параллельности (Phase 0 F), не фиксированный лимит; `Semaphore` пока не реализован (раздел 4.2).
+2. **Живое тестирование VeAI UI** — остаётся открытым (не блокирует Phase 1).
+3. **Идентификация пользователя (`actorId`)** — Elicitation подтверждает действие, но сам по себе не устанавливает личность пользователя. Как сервер получит достоверный `actorId` (если возможно) — открытый вопрос Stage 3 (см. `PROJECT_PLANS.md` §5.7).
