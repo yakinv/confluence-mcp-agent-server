@@ -7,11 +7,17 @@ package org.example.confirmation;
  * changes. Every other outcome means the operation must stop without any writes.
  */
 public enum ConfirmationOutcome {
-    /** The user explicitly confirmed the operation (ACCEPT + decision=confirm). */
+    /**
+     * The user explicitly confirmed the operation
+     * (Elicitation action ACCEPT with decision="confirm").
+     */
     CONFIRMED,
-    /** The user consciously declined the operation (ACCEPT + decision=decline, or DECLINE). */
+    /**
+     * The user declined the operation
+     * (Elicitation action DECLINE, or action ACCEPT with decision="decline").
+     */
     DECLINED_BY_USER,
-    /** The user cancelled or dismissed the dialog, including AFK mode (CANCEL). */
+    /** The user canceled or dismissed the dialog, including AFK mode (CANCEL). */
     CANCELLED_BY_USER,
     /** ACCEPT without a valid decision value (missing, empty or unknown). */
     CONFIRMATION_INCOMPLETE,
