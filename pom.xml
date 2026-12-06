@@ -68,6 +68,13 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.2</version>
+                <configuration>
+                    <!-- Integration classes are run by Failsafe under the `integration`
+                         profile, never by Surefire, regardless of environment variables. -->
+                    <excludes>
+                        <exclude>**/*IntegrationTest.java</exclude>
+                    </excludes>
+                </configuration>
             </plugin>
             <!-- Fat JAR -->
             <plugin>
@@ -102,18 +109,9 @@
             <id>integration</id>
             <build>
                 <plugins>
-                    <!-- Unit tests still run with Surefire; all integration classes are
-                         excluded from Surefire so that Failsafe runs each one exactly once. -->
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-surefire-plugin</artifactId>
-                        <version>3.5.2</version>
-                        <configuration>
-                            <excludes>
-                                <exclude>**/*IntegrationTest.java</exclude>
-                            </excludes>
-                        </configuration>
-                    </plugin>
+                    <!-- Unit tests still run with Surefire (integration classes are excluded
+                         in the base Surefire configuration); Failsafe runs each integration
+                         class exactly once. -->
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-failsafe-plugin</artifactId>
