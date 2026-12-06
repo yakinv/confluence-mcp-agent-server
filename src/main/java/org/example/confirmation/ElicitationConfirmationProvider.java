@@ -5,6 +5,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 
 /**
  * {@link UserConfirmationProvider} implementation over {@link ElicitationTransport}.
@@ -20,6 +21,15 @@ import java.util.Map;
  * normalizes the SDK's timeout into {@link ElicitationTimeoutException}, and
  * this provider maps that type to {@code CONFIRMATION_TIMEOUT}. No exception
  * message is ever inspected.
+ *
+ * <p>Concurrency (design section 7.3): a single shared
+ * {@link Semaphore} limits the number of simultaneously pending
+ * confirmations. The provider uses a non-blocking {@code tryAcquire()};
+ * when no permit is available it immediately returns
+ * {@code CONFIRMATION_UNAVAILABLE} without queueing. The permit is released
+ * in {@code finally}, so it is returned on success, failure and timeout.
+ * The semaphore is created once at server startup and passed to every
+ * provider instance; a provider never creates its own.
  */
 public final class ElicitationConfirmationProvider implements UserConfirmationProvider {
 
@@ -34,12 +44,17 @@ public final class ElicitationConfirmationProvider implements UserConfirmationPr
             "required", List.of("decision"));
 
     private final ElicitationTransport transport;
+    private final Semaphore semaphore;
 
-    public ElicitationConfirmationProvider(ElicitationTransport transport) {
+    public ElicitationConfirmationProvider(ElicitationTransport transport, Semaphore semaphore) {
         if (transport == null) {
             throw new IllegalArgumentException("Transport must not be null");
         }
+        if (semaphore == null) {
+            throw new IllegalArgumentException("Semaphore must not be null");
+        }
         this.transport = transport;
+        this.semaphore = semaphore;
     }
 
     @Override
@@ -50,6 +65,10 @@ public final class ElicitationConfirmationProvider implements UserConfirmationPr
         if (!transport.supportsFormElicitation()) {
             return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_UNAVAILABLE);
         }
+        if (!semaphore.tryAcquire()) {
+            // Limit exhausted: immediate fail-closed rejection, no queueing.
+            return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_UNAVAILABLE);
+        }
         try {
             McpSchema.ElicitResult result = transport.createElicitation(buildElicitation(request));
             return mapResult(result);
@@ -57,6 +76,8 @@ public final class ElicitationConfirmationProvider implements UserConfirmationPr
             return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_TIMEOUT);
         } catch (Exception e) {
             return ConfirmationResult.of(ConfirmationOutcome.CONFIRMATION_FAILED);
+        } finally {
+            semaphore.release();
         }
     }
 

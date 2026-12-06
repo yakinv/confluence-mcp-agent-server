@@ -3,6 +3,7 @@ package org.example;
 import io.modelcontextprotocol.json.McpJsonDefaults;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.example.config.ElicitationConfig;
 import org.example.service.PageService;
 import org.example.service.UpdatePageException;
 import org.example.service.DocumentCreationService;
@@ -17,6 +18,7 @@ import java.util.function.Supplier;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 
 import org.example.service.TemplateService;
 import org.slf4j.Logger;
@@ -30,6 +32,14 @@ public class ConfluenceMcpServer {
         ConfluenceClient confluenceClient = new ConfluenceClient();
         TemplateService templateService = new TemplateService(confluenceClient);
 
+        // Elicitation infrastructure (Phase 1.5): validated fail-fast at
+        // startup. The request timeout is applied globally to the SDK; the
+        // shared Semaphore is created once here and will be passed to every
+        // ElicitationConfirmationProvider instance when Stage 3 wires the
+        // confirmation tools.
+        ElicitationConfig elicitationConfig = ElicitationConfig.fromEnvironment();
+        Semaphore elicitationSemaphore = new Semaphore(elicitationConfig.maxConcurrent());
+
         StdioServerTransportProvider transportProvider =
                 new StdioServerTransportProvider(
                         McpJsonDefaults.getMapper());
@@ -40,6 +50,7 @@ public class ConfluenceMcpServer {
                         McpSchema.ServerCapabilities.builder()
                                 .tools(true)
                                 .build())
+                .requestTimeout(elicitationConfig.requestTimeout())
                 .build();
 
         server.addTool(withLogging("search_pages", createSearchPagesTool(confluenceClient)));
@@ -62,7 +73,9 @@ public class ConfluenceMcpServer {
         // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, get_page_template, "
-                + "list_templates, create_page, create_document, update_page, get_document_metadata.");
+                + "list_templates, create_page, create_document, update_page, get_document_metadata. "
+                + "Elicitation: requestTimeout={}s, maxConcurrent={}",
+                elicitationConfig.requestTimeout().toSeconds(), elicitationConfig.maxConcurrent());
 
         // Сервер остаётся активным, пока MCP-клиент держит STDIO открытым.
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {

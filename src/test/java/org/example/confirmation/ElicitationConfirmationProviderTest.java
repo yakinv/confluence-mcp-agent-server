@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -52,13 +53,18 @@ class ElicitationConfirmationProviderTest {
         return new McpSchema.ElicitResult(action, content, null);
     }
 
+    /** Builds a provider over a fresh 3-permit semaphore (the shared instance). */
+    private static ElicitationConfirmationProvider provider(FakeTransport transport) {
+        return new ElicitationConfirmationProvider(transport, new Semaphore(3));
+    }
+
     // --- capability ---
 
     @Test
     void missingCapabilityReturnsUnavailableWithoutCallingTransport() {
         FakeTransport transport = new FakeTransport();
         transport.supported = false;
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -77,7 +83,7 @@ class ElicitationConfirmationProviderTest {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.ACCEPT,
                 Map.of("decision", "confirm", "note", "ok"));
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -95,7 +101,7 @@ class ElicitationConfirmationProviderTest {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.ACCEPT,
                 Map.of("decision", "decline"));
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -109,7 +115,7 @@ class ElicitationConfirmationProviderTest {
     void declineReturnsDeclinedByUser() {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.DECLINE, null);
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -123,7 +129,7 @@ class ElicitationConfirmationProviderTest {
     void cancelReturnsCancelledByUser() {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.CANCEL, null);
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -137,7 +143,7 @@ class ElicitationConfirmationProviderTest {
     void acceptWithoutDecisionReturnsIncomplete() {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.ACCEPT, Map.of());
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -152,7 +158,7 @@ class ElicitationConfirmationProviderTest {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.ACCEPT,
                 Map.of("decision", ""));
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -165,7 +171,7 @@ class ElicitationConfirmationProviderTest {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.ACCEPT,
                 Map.of("decision", "maybe"));
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -178,7 +184,7 @@ class ElicitationConfirmationProviderTest {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.ACCEPT,
                 Map.of("decision", 123));
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -190,7 +196,7 @@ class ElicitationConfirmationProviderTest {
     void acceptWithNullContentReturnsIncomplete() {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.ACCEPT, null);
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -205,7 +211,7 @@ class ElicitationConfirmationProviderTest {
         FakeTransport transport = new FakeTransport();
         transport.exception = new ElicitationTimeoutException(
                 new java.util.concurrent.TimeoutException("Did not observe any item"));
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = assertDoesNotThrow(() -> provider.confirm(request()));
 
@@ -219,7 +225,7 @@ class ElicitationConfirmationProviderTest {
     void transportExceptionReturnsFailedAndDoesNotEscape() {
         FakeTransport transport = new FakeTransport();
         transport.exception = new RuntimeException("session closed");
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = assertDoesNotThrow(() -> provider.confirm(request()));
 
@@ -236,7 +242,7 @@ class ElicitationConfirmationProviderTest {
         transport.exception = new io.modelcontextprotocol.spec.McpError(
                 new io.modelcontextprotocol.spec.McpSchema.JSONRPCResponse.JSONRPCError(
                         -32000, "Request aborted", null));
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = assertDoesNotThrow(() -> provider.confirm(request()));
 
@@ -249,7 +255,7 @@ class ElicitationConfirmationProviderTest {
     void nullResultReturnsIncomplete() {
         FakeTransport transport = new FakeTransport();
         transport.result = null;
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         ConfirmationResult result = provider.confirm(request());
 
@@ -263,7 +269,7 @@ class ElicitationConfirmationProviderTest {
     void elicitationRequestCarriesMessageAndDecisionSchema() {
         FakeTransport transport = new FakeTransport();
         transport.result = result(McpSchema.ElicitResult.Action.CANCEL, null);
-        ElicitationConfirmationProvider provider = new ElicitationConfirmationProvider(transport);
+        ElicitationConfirmationProvider provider = provider(transport);
 
         provider.confirm(request());
 
@@ -297,13 +303,18 @@ class ElicitationConfirmationProviderTest {
     @Test
     void providerRejectsNullTransport() {
         assertThrows(IllegalArgumentException.class,
-                () -> new ElicitationConfirmationProvider(null));
+                () -> new ElicitationConfirmationProvider(null, new Semaphore(1)));
+    }
+
+    @Test
+    void providerRejectsNullSemaphore() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ElicitationConfirmationProvider(new FakeTransport(), null));
     }
 
     @Test
     void providerRejectsNullRequest() {
-        ElicitationConfirmationProvider provider =
-                new ElicitationConfirmationProvider(new FakeTransport());
+        ElicitationConfirmationProvider provider = provider(new FakeTransport());
 
         assertThrows(IllegalArgumentException.class, () -> provider.confirm(null));
     }
