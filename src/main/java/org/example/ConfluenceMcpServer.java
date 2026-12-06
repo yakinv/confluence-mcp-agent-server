@@ -4,9 +4,13 @@ import io.modelcontextprotocol.json.McpJsonDefaults;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.config.ElicitationConfig;
+import org.example.confirmation.ElicitationConfirmationProvider;
+import org.example.confirmation.ExchangeElicitationTransport;
+import org.example.confirmation.UserConfirmationProvider;
 import org.example.service.PageService;
 import org.example.service.UpdatePageException;
 import org.example.service.DocumentCreationService;
+import org.example.service.DocumentStatusService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -65,6 +69,9 @@ public class ConfluenceMcpServer {
         server.addTool(withLogging("create_page", createCreatePageTool(pageService)));
         DocumentCreationService documentCreationService = new DocumentCreationService(confluenceClient);
         server.addTool(withLogging("create_document", createCreateDocumentTool(documentCreationService)));
+        DocumentStatusService documentStatusService = new DocumentStatusService(confluenceClient);
+        server.addTool(withLogging("update_document_status",
+                createUpdateDocumentStatusTool(documentStatusService, elicitationSemaphore)));
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
         server.addTool(withLogging("get_document_metadata", createGetDocumentMetadataTool(documentCreationService)));
 
@@ -73,7 +80,8 @@ public class ConfluenceMcpServer {
         // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, get_page_template, "
-                + "list_templates, create_page, create_document, update_page, get_document_metadata. "
+                + "list_templates, create_page, create_document, update_document_status, "
+                + "update_page, get_document_metadata. "
                 + "Elicitation: requestTimeout={}s, maxConcurrent={}",
                 elicitationConfig.requestTimeout().toSeconds(), elicitationConfig.maxConcurrent());
 
@@ -439,6 +447,45 @@ public class ConfluenceMcpServer {
                                 .content(List.of(McpSchema.TextContent.builder(diagnostic.toString()).build()))
                                 .isError(true)
                                 .build();
+                    } catch (Exception e) {
+                        return failure(e);
+                    }
+                })
+                .build();
+    }
+
+    static McpServerFeatures.SyncToolSpecification createUpdateDocumentStatusTool(
+            DocumentStatusService documentStatusService,
+            Semaphore elicitationSemaphore) {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "page_id", Map.of("type", "string", "description", "Числовой ID управляемого ИИ-документа"),
+                        "target_status", Map.of(
+                                "type", "string",
+                                "enum", List.of("draft", "review", "approved", "rejected"),
+                                "description", "Целевой статус: draft, review, approved или rejected (published недоступен — используйте publish_document)"),
+                        "reason", Map.of("type", "string", "description", "Причина перехода; обязательна для review→draft и *→rejected, необязательна для остальных")
+                ),
+                "required", List.of("page_id", "target_status")
+        );
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("update_document_status", schema)
+                        .description("Выполняет переход статуса управляемого ИИ-документа: draft→review, review→draft, review→approved, draft→rejected, review→rejected. Переходы, требующие подтверждения, запрашивают Elicitation у пользователя; published недоступен. Возвращает типизированный результат с кодом исхода (OK, INVALID_TRANSITION, REASON_REQUIRED, PENDING_OPERATION_EXISTS, VERSION_MISMATCH, DECLINED_BY_USER, CONFIRMATION_*, STATE_CHANGED_AFTER_CONFIRMATION, CONFLICT_409, PARTIAL_FAILURE).")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        String pageId = getRequiredString(args, "page_id");
+                        String targetStatus = getRequiredString(args, "target_status");
+                        String reason = getOptionalString(args, "reason");
+                        UserConfirmationProvider provider = req -> new ElicitationConfirmationProvider(
+                                new ExchangeElicitationTransport(exchange), elicitationSemaphore)
+                                .confirm(req);
+                        var result = documentStatusService.updateDocumentStatus(
+                                pageId, targetStatus, reason, provider);
+                        return success(mapper.writeValueAsString(result));
                     } catch (Exception e) {
                         return failure(e);
                     }

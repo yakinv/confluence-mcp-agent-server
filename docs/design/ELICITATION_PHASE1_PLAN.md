@@ -1,6 +1,6 @@
 # План реализации Phase 1: инфраструктура подтверждения (Elicitation)
 
-Статус: **Phase 1 (Stage 1 + 2A + 2B) — ЗАВЕРШЕНА.** **Фаза 1.5 (инфраструктура timeout и ограничения конкурентности Elicitation) — ЗАВЕРШЕНА** (реализованы `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` и общий `Semaphore`, тесты выполнены). Stage 3 (интеграция с операциями) — **НЕ НАЧАТ.**
+Статус: **Phase 1 (Stage 1 + 2A + 2B) — ЗАВЕРШЕНА.** **Фаза 1.5 (инфраструктура timeout и ограничения конкурентности Elicitation) — ЗАВЕРШЕНА** (реализованы `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` и общий `Semaphore`, тесты выполнены). **Stage 3 фаза 2 (`update_document_status`) — ЗАВЕРШЕНА** (реализованы `StatusTransitionPolicy`, `DocumentStatusService`, регистрация инструмента, unit-тесты 13.1 п.1, 3–5, интеграционный тест 13.2 п.1). Фаза 3 (`publish_document`) — заблокирована до Q4.
 Исходные документы: `ELICITATION_CONFIRMATION_DESIGN.md` (редакция 7), `ELICITATION_PHASE0_REPORT.md`.
 
 ## Сводка статусов
@@ -12,9 +12,9 @@
 | Stage 2B — распознавание timeout | **ЗАВЕРШЁН** |
 | Конфигурация timeout (`CONFLUENCE_ELICITATION_TIMEOUT_SECONDS`) | **ЗАВЕРШЕНА** (фаза 1.5): `ElicitationConfig` с fail-fast валидацией, дефолт 120 с, диапазон 1–3600 с, передача в `McpServer.sync(...).requestTimeout(...)` при сборке сервера |
 | Параллельность (общий `Semaphore`) | **ЗАВЕРШЕНА** (фаза 1.5): `CONFLUENCE_ELICITATION_MAX_CONCURRENT` дефолт 3, диапазон 1–100; общий `Semaphore` создаётся один раз при запуске и передаётся в конструктор провайдера; `tryAcquire()` без очереди → `CONFIRMATION_UNAVAILABLE`; освобождение в `finally` |
-| Stage 3 — интеграция `UserConfirmationProvider` с операциями | **НЕ НАЧАТ** (включает фазы 2, 3, 3.5 — редакция 7; фаза 1.5 завершена) |
+| Stage 3 — интеграция `UserConfirmationProvider` с операциями | **Фаза 2 ЗАВЕРШЕНА** (редакция 9): `update_document_status` зарегистрирован, `StatusTransitionPolicy` (28 тестов), `DocumentStatusService` (16 тестов), `ConfluenceUpdateDocumentStatusIT`; фаза 3 (`publish_document`) — заблокирована до Q4; фаза 3.5 (`recover_publication`) — не начата |
 
-Результат проверки: `mvn test` — **261 тест, 0 ошибок, 0 провалов, 4 пропущено** (интеграционные тесты).
+Результат проверки: `mvn test` — **305 тестов, 0 ошибок, 0 провалов, 4 пропущено** (интеграционные тесты).
 
 Тесты пакета `org.example.confirmation`:
 - `ConfirmationModelsTest` — 27 тестов (Stage 1).
@@ -247,16 +247,25 @@ public final class ElicitationConfirmationProvider implements UserConfirmationPr
 - `ConfluenceMcpServer.main` создаёт **один** экземпляр `Semaphore` при запуске; при интеграции Stage 3 он передаётся каждому создаваемому провайдеру. Провайдер никогда не создаёт собственный `Semaphore`.
 - Тесты: `ElicitationConcurrencyTest` — 8 детерминированных тестов (синхронизация через `CountDownLatch`/`CyclicBarrier`, без `Thread.sleep`): успешное приобретение, немедленный отказ при исчерпании, отсутствие ожидания слота, освобождение при успехе/исключении/таймауте, общий лимит между несколькими провайдерами, конкурентные вызовы не превышают лимит.
 
-## 5. Следующий этап: Stage 3 — **НЕ НАЧАТ**
+## 5. Следующий этап: Stage 3 — **фаза 2 ЗАВЕРШЕНА, фаза 3 заблокирована**
 
 Интеграция `UserConfirmationProvider` с операциями `update_document_status` и `publish_document`:
 - вызов `confirm(...)` перед фактическим изменением статуса/публикацией;
 - применение только при исходе `CONFIRMED`; все остальные исходы — остановка без записей;
 - диагностика исхода в ответе инструмента.
 
-Пока не реализован. Инфраструктура (Stage 1 + 2A + 2B) готова к подключению.
+**Фаза 2 (`update_document_status`) — ЗАВЕРШЕНА (редакция 9):**
+- `StatusTransitionPolicy` — централизованная матрица 5×5 (28 тестов);
+- `DocumentStatusService` — полный цикл §10.3: предусловия → опциональное подтверждение → повторное чтение → CAS-записи → история → очистка pending (16 тестов);
+- `UpdateDocumentStatusResult` — типизированный record с кодом исхода и диагностикой;
+- `update_document_status` зарегистрирован в `ConfluenceMcpServer` (10 инструментов);
+- `ConfluenceUpdateDocumentStatusIT` — интеграционный тест (13.2 п.1);
+- все unit-тесты пройдены: 305 тестов, 0 ошибок, 0 провалов, 4 пропущено.
 
-**Обновление (редакция 7):** Stage 3 включает подготовительную часть (фаза 1.5: `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` + общий `Semaphore`), `update_document_status` (фаза 2), `publish_document` (фаза 3, заблокирована до Q4) и `recover_publication` (фаза 3.5, модель восстановления, дизайн §11.6). Порядок: **1.5 → 2 → 3 → 3.5**. **Фаза 1.5 завершена**: timeout-конфигурация и общий `Semaphore` реализованы и протестированы (разделы 4.1, 4.2).
+**Фаза 3 (`publish_document`) — заблокирована до Q4** (REST API перемещения страниц DC 8.2.3 не верифицирован).
+**Фаза 3.5 (`recover_publication`) — не начата** (модель восстановления, дизайн §11.6).
+
+**Обновление (редакция 7):** Stage 3 включает подготовительную часть (фаза 1.5), `update_document_status` (фаза 2), `publish_document` (фаза 3, заблокирована до Q4) и `recover_publication` (фаза 3.5). Порядок: **1.5 → 2 → 3 → 3.5**. **Фаза 1.5 завершена** (разделы 4.1, 4.2). **Фаза 2 завершена** (редакция 9).
 
 Предварительные условия:
 1. Завершение Q4 (REST API перемещения страниц) — блокирует `publish_document`.
