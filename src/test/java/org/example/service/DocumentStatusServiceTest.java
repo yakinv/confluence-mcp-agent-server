@@ -833,6 +833,16 @@ class DocumentStatusServiceTest {
         }
 
         @Override
+        public String updatePage(String pageId, String jsonPayload) {
+            throw new UnsupportedOperationException("Not used in status transitions");
+        }
+
+        @Override
+        public String listChildPages(String parentPageId, int start, int limit) {
+            throw new UnsupportedOperationException("Not used in status transitions");
+        }
+
+        @Override
         public String absoluteConfluenceUrl(String url) {
             return url;
         }

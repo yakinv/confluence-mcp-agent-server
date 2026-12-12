@@ -43,3 +43,4 @@ build/
 .neo/
 /run-confluence-mcp.bat
 .veai/
+/docs/audits/snapshots/

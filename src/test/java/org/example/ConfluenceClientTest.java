@@ -262,6 +262,90 @@ class ConfluenceClientTest {
         assertNull(lastPath.get());
     }
 
+    // --- listChildPages (generic /child/page) ---
+
+    @Test
+    void listsChildPagesWithCorrectEndpointAndParameters() {
+        assertThrows(ConfluenceApiException.class,
+                () -> client().listChildPages("555001", 25, 10));
+
+        assertEquals(
+                "/rest/api/content/555001/child/page?start=25&limit=10&expand=space,version,_links",
+                lastPath.get());
+        assertEquals("GET", lastMethod.get());
+        assertEquals("Bearer test-token", lastAuthorization.get());
+    }
+
+    @Test
+    void returnsChildPagesFromSuccessfulResponse() throws IOException, InterruptedException {
+        String json = """
+                {"results":[{"id":"123","type":"page","title":"Child one",
+                  "space":{"key":"DOCS"},"version":{"number":2}},
+                 {"id":"124","type":"page","title":"Child two",
+                  "space":{"key":"DOCS"},"version":{"number":1}}],
+                 "start":0,"limit":10,"size":2}
+                """;
+        responseStatus.set(200);
+        responseBody.set(json);
+
+        String result = client().listChildPages("555001", 0, 10);
+
+        assertEquals(json, result);
+        assertTrue(lastPath.get().startsWith("/rest/api/content/555001/child/page?"));
+        assertTrue(lastPath.get().contains("start=0"));
+        assertTrue(lastPath.get().contains("limit=10"));
+    }
+
+    @Test
+    void returnsEmptyChildPageList() throws IOException, InterruptedException {
+        String json = "{\"results\":[],\"start\":0,\"limit\":10,\"size\":0}";
+        responseStatus.set(200);
+        responseBody.set(json);
+
+        String result = client().listChildPages("555001", 0, 10);
+
+        assertEquals(json, result);
+        assertTrue(lastPath.get().startsWith("/rest/api/content/555001/child/page?"));
+    }
+
+    @Test
+    void mapsChildPagesHttpErrorToApiException() {
+        ConfluenceApiException error = assertThrows(
+                ConfluenceApiException.class,
+                () -> client().listChildPages("555001", 0, 10));
+
+        assertEquals(404, error.statusCode());
+        assertTrue(error.getMessage().contains("HTTP 404"));
+        assertFalse(error.getMessage().contains("diagnostic secret"));
+        assertEquals(
+                "/rest/api/content/555001/child/page?start=0&limit=10&expand=space,version,_links",
+                lastPath.get());
+    }
+
+    @Test
+    void rejectsInvalidChildPageArgumentsBeforeHttpCall() {
+        ConfluenceClient client = client();
+        assertThrows(IllegalArgumentException.class, () -> client.listChildPages("abc", 0, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listChildPages("12/3", 0, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listChildPages("123", -1, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listChildPages("123", 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> client.listChildPages("123", 0, 101));
+        assertNull(lastPath.get(), "no HTTP call must be made for invalid arguments");
+    }
+
+    @Test
+    void listTemplatesDelegatesToListChildPages() throws IOException, InterruptedException {
+        String json = "{\"results\":[],\"start\":0,\"limit\":10,\"size\":0}";
+        responseStatus.set(200);
+        responseBody.set(json);
+
+        String viaTemplates = client().listTemplates("98765", 0, 10);
+        assertEquals(json, viaTemplates);
+        assertEquals(
+                "/rest/api/content/98765/child/page?start=0&limit=10&expand=space,version,_links",
+                lastPath.get());
+    }
+
     @Test
     void rejectsEmptySearchQuery() {
         assertThrows(IllegalArgumentException.class, () -> client().searchPages("  "));

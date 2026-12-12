@@ -2,6 +2,7 @@ package org.example.config;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 
 /** Immutable runtime configuration for the Confluence HTTP client. */
 public record ConfluenceConfig(
@@ -9,7 +10,8 @@ public record ConfluenceConfig(
         String token,
         Duration connectTimeout,
         Duration requestTimeout,
-        int searchLimit) {
+        int searchLimit,
+        List<PublishTarget> publishTargets) {
 
     private static final int DEFAULT_CONNECT_TIMEOUT_SECONDS = 10;
     private static final int DEFAULT_REQUEST_TIMEOUT_SECONDS = 30;
@@ -37,6 +39,24 @@ public record ConfluenceConfig(
         if (searchLimit < 1 || searchLimit > MAX_SEARCH_LIMIT) {
             throw new IllegalArgumentException("Search limit must be between 1 and " + MAX_SEARCH_LIMIT);
         }
+        if (publishTargets == null) {
+            publishTargets = List.of();
+        }
+    }
+
+    /**
+     * Backward-compatible constructor without publication targets.
+     *
+     * <p>Existing callers that do not configure publication targets keep
+     * working; {@code publishTargets} defaults to an empty list.
+     */
+    public ConfluenceConfig(
+            String baseUrl,
+            String token,
+            Duration connectTimeout,
+            Duration requestTimeout,
+            int searchLimit) {
+        this(baseUrl, token, connectTimeout, requestTimeout, searchLimit, List.of());
     }
 
     public static ConfluenceConfig fromEnvironment() {
@@ -47,7 +67,8 @@ public record ConfluenceConfig(
                         "CONFLUENCE_CONNECT_TIMEOUT_SECONDS", DEFAULT_CONNECT_TIMEOUT_SECONDS)),
                 Duration.ofSeconds(optionalPositiveInt(
                         "CONFLUENCE_REQUEST_TIMEOUT_SECONDS", DEFAULT_REQUEST_TIMEOUT_SECONDS)),
-                optionalIntInRange("CONFLUENCE_SEARCH_LIMIT", DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT));
+                optionalIntInRange("CONFLUENCE_SEARCH_LIMIT", DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT),
+                PublishTargetsConfig.fromEnvironment().targets());
     }
 
     private static String requiredEnv(String name) {

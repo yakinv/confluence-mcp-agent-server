@@ -1143,6 +1143,16 @@ class DocumentCreationServiceGetMetadataTest {
         }
 
         @Override
+        public String updatePage(String pageId, String jsonPayload) {
+            throw new UnsupportedOperationException("Not used in metadata tests");
+        }
+
+        @Override
+        public String listChildPages(String parentPageId, int start, int limit) {
+            throw new UnsupportedOperationException("Not used in metadata tests");
+        }
+
+        @Override
         public String createContentProperty(String pageId, String payload) {
             throw new UnsupportedOperationException("Not used in metadata tests");
         }

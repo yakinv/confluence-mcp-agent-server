@@ -177,7 +177,19 @@ public class ConfluenceClient implements ConfluenceGateway {
     /** Lists direct child pages of the configured template catalog root. */
     public String listTemplates(String catalogRootPageId, int start, int limit)
             throws IOException, InterruptedException {
-        validatePageId(catalogRootPageId);
+        return listChildPages(catalogRootPageId, start, limit);
+    }
+
+    /**
+     * Lists one page of direct child pages of the given parent page.
+     *
+     * <p>Returns a single page of results; automatic traversal of all pages
+     * is the responsibility of the caller. The {@code ancestors} field is not
+     * used as a source of truth for parent verification.
+     */
+    public String listChildPages(String parentPageId, int start, int limit)
+            throws IOException, InterruptedException {
+        validatePageId(parentPageId);
 
         if (start < 0) {
             throw new IllegalArgumentException("start must be zero or greater");
@@ -187,7 +199,7 @@ public class ConfluenceClient implements ConfluenceGateway {
         }
 
         URI uri = URI.create(config.baseUrl()
-                + "/rest/api/content/" + catalogRootPageId
+                + "/rest/api/content/" + parentPageId
                 + "/child/page?start=" + start
                 + "&limit=" + limit
                 + "&expand=space,version,_links");
