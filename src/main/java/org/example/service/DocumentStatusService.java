@@ -181,14 +181,24 @@ public final class DocumentStatusService {
                 return conflict(pageId, currentStatus, targetStatus, state.actualPageVersion(),
                         eventId, completedSteps, confirmationOutcome);
             }
-            throw e;
+            return partial(pageId, currentStatus, targetStatus, state.actualPageVersion(),
+                    eventId, completedSteps, confirmationOutcome, e);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return partial(pageId, currentStatus, targetStatus, state.actualPageVersion(),
+                    eventId, completedSteps, confirmationOutcome, e);
         }
 
         // Step 6: append the history event (create the property if absent).
         try {
-            appendHistoryEvent(pageId, event, eventId);
+            appendHistoryEvent(pageId, event, eventId, currentStatus);
             completedSteps.add("append_history_event");
-        } catch (IOException e) {
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             if (e instanceof ConfluenceApiException api && api.statusCode() == 409) {
                 return conflict(pageId, currentStatus, targetStatus, state.actualPageVersion(),
                         eventId, completedSteps, confirmationOutcome);
@@ -212,7 +222,10 @@ public final class DocumentStatusService {
             cleared.remove("pendingStatusEvent");
             properties.update(pageId, current, cleared);
             completedSteps.add("clear_pending_status_event");
-        } catch (IOException e) {
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             if (e instanceof ConfluenceApiException api && api.statusCode() == 409) {
                 return conflict(pageId, currentStatus, targetStatus, state.actualPageVersion(),
                         eventId, completedSteps, confirmationOutcome);
@@ -296,7 +309,7 @@ public final class DocumentStatusService {
     }
 
     /** Appends the event to the history property, creating it if absent (idempotent by eventId). */
-    private void appendHistoryEvent(String pageId, ObjectNode event, String eventId)
+    private void appendHistoryEvent(String pageId, ObjectNode event, String eventId, String currentStatus)
             throws IOException, InterruptedException {
         ContentPropertyRecord history;
         try {
@@ -313,19 +326,20 @@ public final class DocumentStatusService {
             throw e;
         }
 
+        StatusHistoryValidator.validate(history.value(), currentStatus);
         JsonNode existing = history.value().get("events");
-        if (existing != null && existing.isArray()) {
-            for (JsonNode e : existing) {
-                if (eventId.equals(e.path("eventId").asText())) {
-                    return; // already recorded — idempotent
+        for (JsonNode existingEvent : existing) {
+            if (eventId.equals(existingEvent.path("eventId").asText())) {
+                if (!event.equals(existingEvent)) {
+                    throw new IOException("Status history already contains eventId " + eventId
+                            + " with different event content");
                 }
+                return; // identical event already recorded — idempotent
             }
         }
 
         ObjectNode newHistory = (ObjectNode) history.value().deepCopy();
-        ArrayNode events = newHistory.get("events") instanceof ArrayNode arr
-                ? arr
-                : newHistory.putArray("events");
+        ArrayNode events = (ArrayNode) newHistory.get("events");
         events.add(event.deepCopy());
         properties.update(pageId, history, newHistory);
     }
@@ -333,6 +347,17 @@ public final class DocumentStatusService {
     private ConfirmationRequest buildRequest(DocumentState state, String targetStatus, String reason) {
         String title = state.pageTitle().isBlank() ? state.pageId() : state.pageTitle();
         String space = state.spaceKey().isBlank() ? "unknown" : state.spaceKey();
+        List<String> consequences = switch (targetStatus) {
+            case "approved" -> List.of(
+                    "Будет утверждена именно версия страницы " + state.actualPageVersion() + ".",
+                    "После утверждения документ нельзя будет редактировать через update_page.");
+            case "rejected" -> List.of(
+                    "Документ получит окончательный статус rejected.",
+                    "Переходы из rejected в другие статусы не поддерживаются.");
+            case "draft" -> List.of(
+                    "Документ вернётся в draft и снова станет доступен для редактирования.");
+            default -> List.of();
+        };
         return new ConfirmationRequest(
                 OPERATION_TYPE,
                 state.pageId(),
@@ -343,7 +368,7 @@ public final class DocumentStatusService {
                 reason,
                 state.actualPageVersion(),
                 null,
-                List.of(),
+                consequences,
                 List.of());
     }
 

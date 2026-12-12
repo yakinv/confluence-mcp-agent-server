@@ -591,6 +591,91 @@ class DocumentStatusServiceTest {
         assertEquals(0, gw.docUpdateCount);
     }
 
+    @Test
+    void malformedHistoryEventsTypeReturnsPartialFailureWithoutOverwritingHistory() throws Exception {
+        FakeGateway gw = new FakeGateway();
+        gw.documentValue = reviewDoc();
+        gw.historyExists = true;
+        gw.historyValue = "{\"schemaVersion\":1,\"events\":{\"unexpected\":true}}";
+
+        UpdateDocumentStatusResult result = service(gw).updateDocumentStatus(
+                "456", "approved", null, new FakeProvider(ConfirmationOutcome.CONFIRMED));
+
+        assertFalse(result.success());
+        assertEquals("PARTIAL_FAILURE", result.code());
+        assertEquals(List.of("update_ai_document"), result.completed_steps());
+        assertEquals("{\"schemaVersion\":1,\"events\":{\"unexpected\":true}}", gw.historyValue);
+        assertEquals(0, gw.historyUpdateCount);
+    }
+
+    @Test
+    void historyWithLastStatusDifferentFromCurrentDocumentIsNotExtended() throws Exception {
+        FakeGateway gw = new FakeGateway();
+        gw.documentValue = reviewDoc();
+        gw.historyExists = true;
+        gw.historyValue = validHistory("draft");
+
+        UpdateDocumentStatusResult result = service(gw).updateDocumentStatus(
+                "456", "approved", null, new FakeProvider(ConfirmationOutcome.CONFIRMED));
+
+        assertEquals("PARTIAL_FAILURE", result.code());
+        assertEquals(0, gw.historyUpdateCount);
+        assertTrue(gw.historyValue.contains("draft"));
+    }
+
+    @Test
+    void duplicateHistoryEventIdsAreRejectedBeforeAppend() throws Exception {
+        FakeGateway gw = new FakeGateway();
+        gw.documentValue = reviewDoc();
+        gw.historyExists = true;
+        String event = "{\"eventId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\","
+                + "\"timestamp\":\"2026-01-01T00:00:00Z\",\"fromStatus\":null,"
+                + "\"toStatus\":\"review\",\"actorType\":\"ai\",\"pageVersion\":5}";
+        gw.historyValue = "{\"schemaVersion\":1,\"events\":[" + event + "," + event + "]}";
+
+        UpdateDocumentStatusResult result = service(gw).updateDocumentStatus(
+                "456", "approved", null, new FakeProvider(ConfirmationOutcome.CONFIRMED));
+
+        assertEquals("PARTIAL_FAILURE", result.code());
+        assertEquals(0, gw.historyUpdateCount);
+    }
+
+    @Test
+    void approvalConfirmationRequestExplainsVersionAndEditLockConsequences() throws Exception {
+        FakeGateway gw = new FakeGateway();
+        gw.documentValue = reviewDoc();
+        FakeProvider provider = new FakeProvider(ConfirmationOutcome.CONFIRMED);
+
+        service(gw).updateDocumentStatus("456", "approved", null, provider);
+
+        assertNotNull(provider.lastRequest);
+        assertEquals(5, provider.lastRequest.pageVersion());
+        assertTrue(provider.lastRequest.consequences().stream().anyMatch(c -> c.contains("версия страницы 5")));
+        assertTrue(provider.lastRequest.consequences().stream().anyMatch(c -> c.contains("нельзя будет редактировать")));
+    }
+
+    @Test
+    void interruptionDuringHistoryCreateReturnsPartialFailureAndRestoresInterruptFlag() throws Exception {
+        FakeGateway gw = new FakeGateway();
+        gw.documentValue = reviewDoc();
+        gw.interruptHistoryCreate = true;
+        try {
+            UpdateDocumentStatusResult result = service(gw).updateDocumentStatus(
+                    "456", "approved", null, new FakeProvider(ConfirmationOutcome.CONFIRMED));
+            assertEquals("PARTIAL_FAILURE", result.code());
+            assertEquals(List.of("update_ai_document"), result.completed_steps());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted(); // do not leak the interrupt flag to the JUnit worker
+        }
+    }
+
+    private static String validHistory(String toStatus) {
+        return "{\"schemaVersion\":1,\"events\":[{\"eventId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\","
+                + "\"timestamp\":\"2026-01-01T00:00:00Z\",\"fromStatus\":null,"
+                + "\"toStatus\":\"" + toStatus + "\",\"actorType\":\"ai\",\"pageVersion\":5}]}";
+    }
+
     // --- helpers ---
 
     private static String reviewDoc() {
@@ -607,6 +692,7 @@ class DocumentStatusServiceTest {
     private static final class FakeProvider implements UserConfirmationProvider {
         final ConfirmationOutcome outcome;
         int callCount = 0;
+        ConfirmationRequest lastRequest;
 
         FakeProvider(ConfirmationOutcome outcome) {
             this.outcome = outcome;
@@ -615,6 +701,7 @@ class DocumentStatusServiceTest {
         @Override
         public ConfirmationResult confirm(ConfirmationRequest request) {
             callCount++;
+            lastRequest = request;
             if (outcome == ConfirmationOutcome.CONFIRMED) {
                 return ConfirmationResult.of(ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
             }
@@ -643,6 +730,7 @@ class DocumentStatusServiceTest {
         String changedDocumentValue = null;
         String changedPageJson = null;
         boolean replacePendingAfterHistoryWrite = false;
+        boolean interruptHistoryCreate = false;
 
         int getPageCount = 0;
         int docReadCount = 0;
@@ -686,6 +774,10 @@ class DocumentStatusServiceTest {
 
         @Override
         public String createContentProperty(String pageId, String payload) throws IOException, InterruptedException {
+            if (interruptHistoryCreate) {
+                interruptHistoryCreate = false;
+                throw new InterruptedException("simulated interruption during history creation");
+            }
             JsonNode p = MAPPER.readTree(payload);
             String key = p.path("key").asText();
             if ("ai-document-status-history".equals(key)) {

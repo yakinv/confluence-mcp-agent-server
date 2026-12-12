@@ -352,6 +352,7 @@ public final class DocumentCreationService {
             properties.create(pageId, DOCUMENT_PROPERTY, documentValue);
             metadataCreated = true;
         } catch (Exception e) {
+            preserveInterrupt(e);
             return partial(pageId, title, spaceKey, pageVersion, templatePageId,
                     actualTemplateVersion, pageUrl, false, false,
                     "DOCUMENT_METADATA_CREATION_FAILED", e,
@@ -366,6 +367,7 @@ public final class DocumentCreationService {
             properties.create(pageId, HISTORY_PROPERTY, historyValue);
             historyCreated = true;
         } catch (Exception e) {
+            preserveInterrupt(e);
             return partial(pageId, title, spaceKey, pageVersion, templatePageId,
                     actualTemplateVersion, pageUrl, metadataCreated, false,
                     "DOCUMENT_HISTORY_CREATION_FAILED", e,
@@ -374,10 +376,16 @@ public final class DocumentCreationService {
 
         try {
             ContentPropertyRecord current = properties.get(pageId, DOCUMENT_PROPERTY);
-            ObjectNode completed = (ObjectNode) current.value();
+            JsonNode pending = current.value() == null ? null : current.value().get("pendingStatusEvent");
+            if (pending == null || !pending.isObject()
+                    || !eventId.equals(pending.path("eventId").asText())) {
+                throw new IOException("Refusing to clear pendingStatusEvent: marker is missing or belongs to another operation");
+            }
+            ObjectNode completed = (ObjectNode) current.value().deepCopy();
             completed.remove("pendingStatusEvent");
             properties.update(pageId, current, completed);
         } catch (Exception e) {
+            preserveInterrupt(e);
             return partial(pageId, title, spaceKey, pageVersion, templatePageId,
                     actualTemplateVersion, pageUrl, metadataCreated, historyCreated,
                     "DOCUMENT_PENDING_EVENT_CLEANUP_FAILED", e,
@@ -489,6 +497,12 @@ public final class DocumentCreationService {
             current = current.getCause();
         }
         return e instanceof IOException;
+    }
+
+    private static void preserveInterrupt(Exception e) {
+        if (e instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static String safeMessage(Exception e) {
@@ -652,7 +666,7 @@ public final class DocumentCreationService {
 
     private HistoryConsistencyCheck checkHistoryConsistency(String pageId, JsonNode metadata)
             throws IOException, InterruptedException {
-        JsonNode events = readHistoryEvents(pageId);
+        JsonNode events = readHistoryEvents(pageId, metadata.path("status").asText());
 
         if (events != null && !events.isEmpty()) {
             // §6.1/§7: запись события «без дубликата» — повторный eventId в истории
@@ -733,7 +747,7 @@ public final class DocumentCreationService {
      * Читает ai-document-status-history и возвращает массив 'events'; null, если
      * свойства нет (HTTP 404). Сломанная структура контейнера (§6) — IOException.
      */
-    private JsonNode readHistoryEvents(String pageId) throws IOException, InterruptedException {
+    private JsonNode readHistoryEvents(String pageId, String currentStatus) throws IOException, InterruptedException {
         ContentPropertyRecord record;
         try {
             record = properties.get(pageId, HISTORY_PROPERTY);
@@ -744,11 +758,8 @@ public final class DocumentCreationService {
             throw e;
         }
 
-        JsonNode events = record.value().get("events");
-        if (events == null || !events.isArray()) {
-            throw new IOException("Invalid document metadata: status history is missing the 'events' array");
-        }
-        return events;
+        StatusHistoryValidator.validate(record.value(), currentStatus);
+        return record.value().get("events");
     }
 
 }

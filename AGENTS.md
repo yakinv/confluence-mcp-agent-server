@@ -5,7 +5,7 @@
 ## Технологический стек
 
 - Java 21 (сборка через `maven.compiler.release=21`)
-- Maven (fat-JAR через shade)
+- Maven (fat-JAR через maven-assembly-plugin)
 - MCP SDK 2.2.0 (`io.modelcontextprotocol.sdk:mcp-core`)
 - Логирование: SLF4J + slf4j-simple (по умолчанию пишет в stderr)
 
@@ -16,15 +16,20 @@
 ```
 src/
 ├── main/java/org/example/
-│   ├── ConfluenceMcpServer.java   # Точка входа, регистрация 7 MCP-инструментов
+│   ├── ConfluenceMcpServer.java   # Точка входа, регистрация 10 MCP-инструментов
 │   ├── ConfluenceClient.java      # HTTP-клиент Confluence REST API
 │   ├── ConfluenceApiException.java
 │   ├── config/
 │   │   └── ConfluenceConfig.java  # Конфигурация из переменных окружения
-│   ├── model/                     # Модели ответов (страница, шаблон и т.д.)
+│   ├── model/                     # Модели результатов инструментов
+│   ├── confirmation/              # Контракт и MCP-адаптер доверенного Elicitation
 │   └── service/
 │       ├── PageService.java       # Логика create_page / update_page
-│       └── TemplateService.java   # Логика list_templates / get_page_template
+│       ├── DocumentCreationService.java # Управляемые документы и метаданные
+│       ├── DocumentStatusService.java   # Переходы статусов
+│       ├── DocumentMetadataValidator.java
+│       ├── StatusHistoryValidator.java
+│       └── TemplateService.java   # Логика шаблонов
 ├── main/resources/
 │   └── simplelogger.properties    # Конфигурация slf4j-simple (stderr)
 ├── test/java/org/example/         # Unit- и интеграционные тесты

@@ -20,6 +20,8 @@
 - `CONFLUENCE_CONNECT_TIMEOUT_SECONDS` — таймаут подключения, по умолчанию `10`.
 - `CONFLUENCE_REQUEST_TIMEOUT_SECONDS` — таймаут одного HTTP-запроса, по умолчанию `30`.
 - `CONFLUENCE_SEARCH_LIMIT` — размер выдачи `search_pages`, от `1` до `100`, по умолчанию `10`.
+- `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` — общий таймаут исходящих Elicitation-запросов в секундах, по умолчанию `120` (допустимо `1–3600`).
+- `CONFLUENCE_ELICITATION_MAX_CONCURRENT` — максимальное число одновременных подтверждений, по умолчанию `3` (допустимо `1–100`); при исчерпании лимита запрос немедленно завершается `CONFIRMATION_UNAVAILABLE`.
 - `CONFLUENCE_TEMPLATES_ROOT_ID` — числовой ID корневой страницы каталога шаблонов. Непосредственные дочерние страницы считаются доступными шаблонами; переменная обязательна для `list_templates`.
 - `CONFLUENCE_DRAFTS_PARENT_ID` — числовой ID корневой страницы черновиков; обязателен для `create_page` и `create_document`. Значение задаётся только в окружении MCP-сервера и не может быть переопределено клиентом.
 
@@ -30,13 +32,15 @@
 ```bash
 mvn test
 mvn package
+# Только при наличии тестового Confluence и явном opt-in:
+CONFLUENCE_INTEGRATION_TEST=true mvn -Pintegration verify
 ```
 
 Fat JAR создаётся в `target/`.
 
 ## Текущие инструменты
 
-Сервер регистрирует ровно девять инструментов. Инструменты управления статусами и публикации пока не реализованы.
+Сервер регистрирует десять инструментов. Переходы статусов управляемых документов реализованы; публикация пока не реализована.
 
 - `search_pages`
 - `list_pages`
@@ -47,10 +51,13 @@ Fat JAR создаётся в `target/`.
 - `create_document`
 - `update_page`
 - `get_document_metadata`
+- `update_document_status` — разрешённые переходы `draft → review`, `review → draft`, `review → approved`, `draft/review → rejected`; для пользовательских переходов используется доверенное MCP Elicitation.
+
+`publish_document` и `recover_publication` пока не зарегистрированы. Реализация публикации заблокирована до проверки перемещения страниц в Confluence Data Center 8.2.3 (Q4).
 
 HTTP-клиент использует Bearer PAT, общие таймауты и безопасные сообщения об HTTP-ошибках.
 
-`list_documents`, `update_document_status`, `repair_document_metadata` (диагностика), `publish_document` и `update_template_metadata` описаны в проектных спецификациях как будущие возможности, но в текущей версии не зарегистрированы и вызывать их через MCP нельзя. Отдельного инструмента автоматического восстановления нет: частичные сбои обнаруживаются диагностикой несогласованности страницы и метаданных и разрешаются вручную.
+`list_documents`, `repair_document_metadata` (диагностика) и `update_template_metadata` остаются будущими возможностями. Отдельного инструмента автоматического восстановления нет: частичные сбои обнаруживаются диагностикой несогласованности страницы и метаданных и разрешаются вручную.
 
 
 ### Каталог шаблонов (`list_templates`)

@@ -174,6 +174,20 @@ class TemplateServiceTest {
     }
 
     @Test
+    void rejectsSchemaVersionOutsideIntRange() throws Exception {
+        assertInvalidProperty("""
+                {
+                  "value": {
+                    "schemaVersion": 4294967297,
+                    "templateType": "technical-specification",
+                    "description": "Description",
+                    "active": true
+                  }
+                }
+                """);
+    }
+
+    @Test
     void rejectsBlankTemplateType() throws Exception {
         assertInvalidProperty("""
                 {

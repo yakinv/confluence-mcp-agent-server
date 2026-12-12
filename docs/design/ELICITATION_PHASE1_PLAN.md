@@ -12,9 +12,9 @@
 | Stage 2B — распознавание timeout | **ЗАВЕРШЁН** |
 | Конфигурация timeout (`CONFLUENCE_ELICITATION_TIMEOUT_SECONDS`) | **ЗАВЕРШЕНА** (фаза 1.5): `ElicitationConfig` с fail-fast валидацией, дефолт 120 с, диапазон 1–3600 с, передача в `McpServer.sync(...).requestTimeout(...)` при сборке сервера |
 | Параллельность (общий `Semaphore`) | **ЗАВЕРШЕНА** (фаза 1.5): `CONFLUENCE_ELICITATION_MAX_CONCURRENT` дефолт 3, диапазон 1–100; общий `Semaphore` создаётся один раз при запуске и передаётся в конструктор провайдера; `tryAcquire()` без очереди → `CONFIRMATION_UNAVAILABLE`; освобождение в `finally` |
-| Stage 3 — интеграция `UserConfirmationProvider` с операциями | **Фаза 2 ЗАВЕРШЕНА** (редакция 9): `update_document_status` зарегистрирован, `StatusTransitionPolicy` (28 тестов), `DocumentStatusService` (16 тестов), `ConfluenceUpdateDocumentStatusIT`; фаза 3 (`publish_document`) — заблокирована до Q4; фаза 3.5 (`recover_publication`) — не начата |
+| Stage 3 — интеграция `UserConfirmationProvider` с операциями | **Фаза 2 ЗАВЕРШЕНА** (редакция 9): `update_document_status` зарегистрирован, `StatusTransitionPolicy` (28 тестов), `DocumentStatusService` (37 тестов), `ConfluenceUpdateDocumentStatusIT`; фаза 3 (`publish_document`) — заблокирована до Q4; фаза 3.5 (`recover_publication`) — не начата |
 
-Результат проверки: `mvn test` — **305 тестов, 0 ошибок, 0 провалов, 4 пропущено** (интеграционные тесты).
+Результат проверки до ревизионного patch: `mvn test` — **317 тестов, 0 ошибок, 0 провалов, 0 пропущено** (интеграционные тесты).
 
 Тесты пакета `org.example.confirmation`:
 - `ConfirmationModelsTest` — 27 тестов (Stage 1).
@@ -256,11 +256,11 @@ public final class ElicitationConfirmationProvider implements UserConfirmationPr
 
 **Фаза 2 (`update_document_status`) — ЗАВЕРШЕНА (редакция 9):**
 - `StatusTransitionPolicy` — централизованная матрица 5×5 (28 тестов);
-- `DocumentStatusService` — полный цикл §10.3: предусловия → опциональное подтверждение → повторное чтение → CAS-записи → история → очистка pending (16 тестов);
+- `DocumentStatusService` — полный цикл §10.3: предусловия → опциональное подтверждение → повторное чтение → CAS-записи → история → очистка pending (37 тестов);
 - `UpdateDocumentStatusResult` — типизированный record с кодом исхода и диагностикой;
 - `update_document_status` зарегистрирован в `ConfluenceMcpServer` (10 инструментов);
 - `ConfluenceUpdateDocumentStatusIT` — интеграционный тест (13.2 п.1);
-- все unit-тесты пройдены: 305 тестов, 0 ошибок, 0 провалов, 4 пропущено.
+- все unit-тесты пройдены до ревизионного patch: 317 тестов, 0 ошибок, 0 провалов, 0 пропущено.
 
 **Фаза 3 (`publish_document`) — заблокирована до Q4** (REST API перемещения страниц DC 8.2.3 не верифицирован).
 **Фаза 3.5 (`recover_publication`) — не начата** (модель восстановления, дизайн §11.6).

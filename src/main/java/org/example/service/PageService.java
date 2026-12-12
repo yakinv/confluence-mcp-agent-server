@@ -124,17 +124,23 @@ public final class PageService {
         JsonNode current = parseJson(client.getPage(pageId), "current page");
         String currentTitle = current.path("title").asText("");
         String spaceKey = current.path("space").path("key").asText("");
-        int currentVersion = current.path("version").path("number").asInt(0);
-        if (currentTitle.isBlank() || spaceKey.isBlank() || currentVersion < 1) {
-            throw new IOException("Confluence response is missing the page title, space key, or current version");
+        int currentVersion = requiredPageVersion(current);
+        if (currentTitle.isBlank() || spaceKey.isBlank()) {
+            throw new IOException("Confluence response is missing the page title or space key");
         }
         String updatedTitle = title == null ? currentTitle : title.trim();
+        if (currentVersion == Integer.MAX_VALUE) {
+            throw new IOException("Confluence page version is at the maximum supported integer value");
+        }
         int nextVersion = currentVersion + 1;
         ContentPropertyRecord managedDocument = readManagedDocumentProperty(pageId);
         if (managedDocument != null) {
             JsonNode metadata = managedDocument.value();
-            if (metadata.path("schemaVersion").asInt(-1) != 1) {
-                throw new IllegalStateException("Unsupported ai-document schemaVersion; refusing to update managed document");
+            try {
+                DocumentMetadataValidator.validate(metadata);
+            } catch (IOException e) {
+                throw new IllegalStateException(
+                        "Managed document has invalid ai-document metadata; refusing to update: " + e.getMessage(), e);
             }
             String status = metadata.path("status").asText("");
             if (!"draft".equals(status)) {
@@ -266,6 +272,15 @@ public final class PageService {
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("content must be a non-empty string in Confluence Storage Format");
         }
+    }
+
+
+    private static int requiredPageVersion(JsonNode page) throws IOException {
+        JsonNode version = page.path("version").path("number");
+        if (!version.isIntegralNumber() || !version.canConvertToInt() || version.intValue() < 1) {
+            throw new IOException("Confluence response is missing a valid positive integral page version");
+        }
+        return version.intValue();
     }
 
     private static String safeMessage(Throwable t) {

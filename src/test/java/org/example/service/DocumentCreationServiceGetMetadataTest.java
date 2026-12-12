@@ -431,12 +431,14 @@ class DocumentCreationServiceGetMetadataTest {
         ArrayNode events = history.putArray("events");
         ObjectNode first = events.addObject();
         first.put("eventId", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        first.put("timestamp", "2026-11-22T10:00:00Z");
         first.putNull("fromStatus");
         first.put("toStatus", "draft");
         first.put("actorType", "ai");
         first.put("pageVersion", 7);
         ObjectNode second = events.addObject();
         second.put("eventId", "11111111-2222-3333-4444-555555555555");
+        second.put("timestamp", "2026-11-22T10:00:00Z");
         second.put("fromStatus", "draft");
         second.put("toStatus", "review");
         second.put("actorType", "ai");
@@ -619,6 +621,7 @@ class DocumentCreationServiceGetMetadataTest {
         for (int i = 0; i < 2; i++) {
             ObjectNode event = events.addObject();
             event.put("eventId", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+            event.put("timestamp", "2026-11-22T10:00:00Z");
             event.putNull("fromStatus");
             event.put("toStatus", "draft");
             event.put("actorType", "ai");
@@ -651,6 +654,7 @@ class DocumentCreationServiceGetMetadataTest {
         for (String eventId : eventIds) {
             ObjectNode event = events.addObject();
             event.put("eventId", eventId);
+            event.put("timestamp", "2026-11-22T10:00:00Z");
             event.putNull("fromStatus");
             event.put("toStatus", "draft");
             event.put("actorType", "ai");
@@ -1004,6 +1008,7 @@ class DocumentCreationServiceGetMetadataTest {
         ArrayNode events = history.putArray("events");
         ObjectNode event = events.addObject();
         event.put("eventId", "3f2c1a4e-8b6d-4e5f-9a7c-1d2e3f4a5b6c");
+        event.put("timestamp", "2026-11-22T10:00:00Z");
         event.putNull("fromStatus");
         event.put("toStatus", "draft");
         event.put("actorType", "ai");

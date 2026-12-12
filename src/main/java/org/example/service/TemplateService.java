@@ -112,10 +112,11 @@ public final class TemplateService {
 
         return schemaVersion != null
                 && schemaVersion.isIntegralNumber()
+                && schemaVersion.canConvertToInt()
                 && schemaVersion.intValue() == 1
                 && templateType != null
                 && templateType.isTextual()
-                && !templateType.textValue().isBlank()
+                && DocumentMetadataValidator.TEMPLATE_TYPE.matcher(templateType.textValue()).matches()
                 && description != null
                 && description.isTextual()
                 && !description.textValue().isBlank()

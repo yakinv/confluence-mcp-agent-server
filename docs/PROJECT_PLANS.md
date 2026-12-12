@@ -6,7 +6,7 @@
 
 ### 1.1. Реализованные инструменты
 
-По состоянию на текущую редакцию сервер регистрирует десять MCP-инструментов. Последний полный Maven suite завершился успешно: 305 тестов, 0 failures, 0 errors, 4 skipped (интеграционные):
+По состоянию на текущую редакцию сервер регистрирует десять MCP-инструментов. Последний подтверждённый Maven suite до ревизионного patch завершился успешно: 317 тестов, 0 failures, 0 errors, 0 skipped (последний подтверждённый обычный `mvn clean test`):
 
 1. `search_pages` — поиск страниц.
 2. `list_pages` — постраничный список страниц пространства.
@@ -27,7 +27,7 @@
 - Пагинация `list_pages` проверена.
 - Исправление формирования абсолютного URL без дублирования query подтверждено.
 - CI выполняет Maven-сборку и тесты; служебные сообщения направляются в stderr, stdout зарезервирован для JSON-RPC.
-- Последний полный Maven suite: 305 тестов, 0 failures, 0 errors, 4 skipped.
+- Последний подтверждённый Maven suite до ревизионного patch: 317 тестов, 0 failures, 0 errors, 0 skipped.
 - Интеграционные тесты, создающие страницы в Confluence, запускаются только при `CONFLUENCE_INTEGRATION_TEST=true`; без этого флага они пропускаются (4 skipped в последнем прогоне).
 - `get_document_metadata` проверяет обязательные поля метаданных (включая approved/published), согласованность истории статусов и уникальность eventId; незавершённый переход отчитывается структурированной диагностикой PENDING_EVENT_NOT_IN_HISTORY, остальные нарушения структуры — ошибкой.
 - Частичные сбои `create_document` и `update_page` возвращаются как диагностики с кодами (например PAGE_VERSION_UNAVAILABLE, METADATA_SYNC_FAILED) и инструкцией о ручном разрешении; автоматического восстановления и повторных операций нет.
@@ -115,7 +115,7 @@
 
 - [ ] Реализовать контракт `ai-document` v1, включая `templatePageVersion`, `currentPageVersion`, `approvedPageVersion`, `supersedesPageId` и pending-поля.
 - [x] Реализовать `get_document_metadata`.
-- [x] Реализовать `update_document_status` с точной матрицей переходов и обязательностью `reason` (фаза 2, редакция 9): `StatusTransitionPolicy` (28 тестов), `DocumentStatusService` (16 тестов), `UpdateDocumentStatusResult`, регистрация в `ConfluenceMcpServer`, `ConfluenceUpdateDocumentStatusIT`.
+- [x] Реализовать `update_document_status` с точной матрицей переходов и обязательностью `reason` (фаза 2, редакция 9): `StatusTransitionPolicy` (28 тестов), `DocumentStatusService` (37 тестов), `UpdateDocumentStatusResult`, регистрация в `ConfluenceMcpServer`, `ConfluenceUpdateDocumentStatusIT`.
 - [ ] Завершить общий механизм `ai-document-status-history`, UUID, идемпотентность событий и оптимистическую блокировку; начальная запись события `null → draft` уже реализована в `create_document`.
 - [x] Реализовать диагностику известных частичных сбоев create_document и update_page: возвращать структурированную информацию о выполненных и невыполненных этапах, блокировать неоднозначные повторы; разрешение — вручную.
 

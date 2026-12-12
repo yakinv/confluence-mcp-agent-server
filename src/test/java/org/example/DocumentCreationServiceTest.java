@@ -345,6 +345,21 @@ class DocumentCreationServiceTest {
                 .has("pendingStatusEvent"));
     }
 
+    @Test
+    void initialCleanupPreservesPendingMarkerOwnedByAnotherOperation() throws Exception {
+        FakeClient client = new FakeClient();
+        client.replacePendingBeforeCleanup = true;
+
+        var result = service(client).createDocument(
+                "Function description", "917507", 7, "<p>Prepared content</p>", false);
+
+        assertFalse(result.success());
+        assertEquals("DOCUMENT_PENDING_EVENT_CLEANUP_FAILED", result.error_code());
+        assertEquals("foreign-event-id", client.createdProperties.get("ai-document")
+                .path("value").path("pendingStatusEvent").path("eventId").asText());
+        assertNull(client.updatedDocumentValue, "foreign pending marker must not be cleared");
+    }
+
     private static DocumentCreationService service(FakeClient client) {
         return new DocumentCreationService(client, "917505");
     }
@@ -361,6 +376,7 @@ class DocumentCreationServiceTest {
         private String createdSpaceKey;
         private boolean failDocumentProperty;
         private boolean failHistoryProperty;
+        private boolean replacePendingBeforeCleanup;
         private final Map<String, JsonNode> createdProperties = new HashMap<>();
         private JsonNode updatedDocumentValue;
 
@@ -391,6 +407,11 @@ class DocumentCreationServiceTest {
             }
             JsonNode created = createdProperties.get(propertyKey);
             if ("456".equals(pageId) && "ai-document".equals(propertyKey) && created != null) {
+                if (replacePendingBeforeCleanup) {
+                    ((com.fasterxml.jackson.databind.node.ObjectNode) created.path("value")
+                            .path("pendingStatusEvent")).put("eventId", "foreign-event-id");
+                    replacePendingBeforeCleanup = false;
+                }
                 return propertyJson("201", propertyKey, 1, created.path("value").toString());
             }
             throw new java.io.IOException("Unexpected property read " + pageId + "/" + propertyKey);
