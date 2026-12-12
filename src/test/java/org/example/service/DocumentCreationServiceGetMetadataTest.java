@@ -1153,6 +1153,11 @@ class DocumentCreationServiceGetMetadataTest {
         }
 
         @Override
+        public String listAttachments(String pageId, int start, int limit) {
+            throw new UnsupportedOperationException("Not used in metadata tests");
+        }
+
+        @Override
         public String createContentProperty(String pageId, String payload) {
             throw new UnsupportedOperationException("Not used in metadata tests");
         }

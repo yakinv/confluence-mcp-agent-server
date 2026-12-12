@@ -32,5 +32,14 @@ public interface ConfluenceGateway {
     String listChildPages(String parentPageId, int start, int limit)
             throws IOException, InterruptedException;
 
+    /**
+     * Lists one page of attachments of the given page.
+     *
+     * <p>Returns a single page of results; automatic traversal of all pages
+     * is the responsibility of the caller.
+     */
+    String listAttachments(String pageId, int start, int limit)
+            throws IOException, InterruptedException;
+
     String absoluteConfluenceUrl(String url);
 }

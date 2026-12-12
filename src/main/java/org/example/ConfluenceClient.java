@@ -208,6 +208,32 @@ public class ConfluenceClient implements ConfluenceGateway {
     }
 
     /**
+     * Lists one page of attachments of the given page.
+     *
+     * <p>Returns a single page of results; automatic traversal of all pages
+     * is the responsibility of the caller.
+     */
+    public String listAttachments(String pageId, int start, int limit)
+            throws IOException, InterruptedException {
+        validatePageId(pageId);
+
+        if (start < 0) {
+            throw new IllegalArgumentException("start must be zero or greater");
+        }
+        if (limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("limit must be between 1 and 100");
+        }
+
+        URI uri = URI.create(config.baseUrl()
+                + "/rest/api/content/" + pageId
+                + "/child/attachment?start=" + start
+                + "&limit=" + limit
+                + "&expand=version,container");
+
+        return sendRequest("GET", uri, null);
+    }
+
+    /**
      * Reads a Content Property from a Confluence page.
      */
     public String getContentProperty(String pageId, String propertyKey)

@@ -843,6 +843,11 @@ class DocumentStatusServiceTest {
         }
 
         @Override
+        public String listAttachments(String pageId, int start, int limit) {
+            throw new UnsupportedOperationException("Not used in status transitions");
+        }
+
+        @Override
         public String absoluteConfluenceUrl(String url) {
             return url;
         }
