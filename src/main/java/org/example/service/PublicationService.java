@@ -462,7 +462,8 @@ public final class PublicationService {
         }
         String status = value.get("status").asText();
         boolean hasPending = (value.has("pendingStatusEvent") && !value.get("pendingStatusEvent").isNull())
-                || (value.has("pendingPublication") && !value.get("pendingPublication").isNull());
+                || (value.has("pendingPublication") && !value.get("pendingPublication").isNull())
+                || (value.has("pendingUpdate") && !value.get("pendingUpdate").isNull());
         return new DocumentState(pageId, title, spaceKey, pageVersion, bodyValue, bodyRepresentation,
                 originalParentId, doc, status, hasPending);
     }

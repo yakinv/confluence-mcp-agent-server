@@ -13,6 +13,7 @@ import org.example.service.PublicationService;
 import org.example.service.UpdatePageException;
 import org.example.service.DocumentCreationService;
 import org.example.service.DocumentStatusService;
+import org.example.service.DocumentUpdateService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -82,6 +83,11 @@ public class ConfluenceMcpServer {
                                 new ExchangeElicitationTransport(exchange), elicitationSemaphore)
                                 .confirm(req))));
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
+        DocumentUpdateService documentUpdateService = new DocumentUpdateService(confluenceClient);
+        server.addTool(withLogging("create_document_update", createCreateDocumentUpdateTool(documentUpdateService)));
+        server.addTool(withLogging("publish_document_update", createPublishDocumentUpdateTool(
+                documentUpdateService, exchange -> req -> new ElicitationConfirmationProvider(
+                        new ExchangeElicitationTransport(exchange), elicitationSemaphore).confirm(req))));
         server.addTool(withLogging("get_document_metadata", createGetDocumentMetadataTool(documentCreationService)));
 
         // В STDIO нельзя писать служебные сообщения в stdout:
@@ -620,6 +626,52 @@ private static McpSchema.CallToolResult failure(Exception e) {
                                 .build()))
                 .isError(true)
                 .build();
+    }
+
+    static McpServerFeatures.SyncToolSpecification createCreateDocumentUpdateTool(
+            DocumentUpdateService documentUpdateService) {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "source_page_id", Map.of("type", "string", "description", "ID опубликованного управляемого документа"),
+                        "change_summary", Map.of("type", "string", "description", "Краткое описание планируемых изменений (1-4000 символов)")),
+                "required", List.of("source_page_id", "change_summary"));
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("create_document_update", schema)
+                        .description("Создаёт временную рабочую копию опубликованного управляемого документа в настроенной папке черновиков. Копирует заголовок и body.storage, фиксирует базовую версию и fingerprint содержимого основной страницы. Рабочая копия проходит обычный процесс draft → review → approved через update_document_status. Вложения и метки не копируются.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        var result = documentUpdateService.createDocumentUpdate(
+                                getRequiredString(args, "source_page_id"),
+                                getRequiredString(args, "change_summary"));
+                        return success(mapper.writeValueAsString(result));
+                    } catch (Exception e) { return failure(e); }
+                }).build();
+    }
+
+    static McpServerFeatures.SyncToolSpecification createPublishDocumentUpdateTool(
+            DocumentUpdateService documentUpdateService,
+            java.util.function.Function<McpSyncServerExchange, UserConfirmationProvider> providerFactory) {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of("working_page_id", Map.of("type", "string",
+                        "description", "ID утверждённой рабочей копии, созданной create_document_update")),
+                "required", List.of("working_page_id"));
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("publish_document_update", schema)
+                        .description("Применяет утверждённые заголовок и body.storage рабочей копии к исходной опубликованной странице. Требует отдельного Elicitation-подтверждения. Проверяет исторический baseline и отклоняет изменения содержимого источника; перемещение родителя само по себе допустимо. PUT не передаёт ancestors. После проверки обновления рабочая копия перемещается в корзину Confluence. При неоднозначном результате или частичном сбое рабочая копия сохраняется.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        String workingPageId = getRequiredString(request.arguments(), "working_page_id");
+                        var result = documentUpdateService.publishDocumentUpdate(workingPageId, providerFactory.apply(exchange));
+                        return success(mapper.writeValueAsString(result));
+                    } catch (Exception e) { return failure(e); }
+                }).build();
     }
 
     static McpServerFeatures.SyncToolSpecification createGetDocumentMetadataTool(

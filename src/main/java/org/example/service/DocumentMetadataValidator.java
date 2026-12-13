@@ -120,6 +120,11 @@ public final class DocumentMetadataValidator {
         if (pendingPublication != null) {
             validatePendingPublication(pendingPublication);
         }
+
+        JsonNode pendingUpdate = metadata.get("pendingUpdate");
+        if (pendingUpdate != null) {
+            validatePendingUpdate(pendingUpdate);
+        }
     }
 
     private static int requireIntInRange(JsonNode node, String field) throws IOException {
@@ -191,6 +196,31 @@ public final class DocumentMetadataValidator {
         if (reason != null && !reason.isNull() && !reason.isTextual()) {
             throw new IOException("Invalid document metadata: pendingStatusEvent.reason must be a string when present");
         }
+    }
+
+
+    private static void validatePendingUpdate(JsonNode update) throws IOException {
+        if (!update.isObject()) throw new IOException("Invalid document metadata: pendingUpdate must be a JSON object");
+        JsonNode operationId = update.get("operationId");
+        JsonNode eventId = update.get("eventId");
+        if (operationId == null || !operationId.isTextual() || operationId.asText().isBlank())
+            throw new IOException("Invalid document metadata: pendingUpdate.operationId must be non-empty text");
+        if (eventId == null || !eventId.isTextual() || !CANONICAL_UUID.matcher(eventId.asText()).matches())
+            throw new IOException("Invalid document metadata: pendingUpdate.eventId must be a UUID string");
+        JsonNode updateId = update.get("updateId");
+        if (updateId == null || !updateId.isTextual() || !CANONICAL_UUID.matcher(updateId.asText()).matches())
+            throw new IOException("Invalid document metadata: pendingUpdate.updateId must be a UUID string");
+        JsonNode sourceVersion = update.get("sourcePageVersion");
+        if (sourceVersion == null || !sourceVersion.isIntegralNumber() || !sourceVersion.canConvertToInt()
+                || sourceVersion.intValue() < 1)
+            throw new IOException("Invalid document metadata: pendingUpdate.sourcePageVersion must be a positive integer");
+        JsonNode workingPageId = update.get("workingPageId");
+        if (workingPageId == null || !workingPageId.isTextual() || !workingPageId.asText().matches("\\d+"))
+            throw new IOException("Invalid document metadata: pendingUpdate.workingPageId must contain digits only");
+        JsonNode startedAt = update.get("startedAt");
+        if (startedAt == null || !startedAt.isTextual())
+            throw new IOException("Invalid document metadata: pendingUpdate.startedAt must be an ISO-8601 string");
+        requireValidInstant(startedAt.asText(), "pendingUpdate.startedAt");
     }
 
     private static void validatePendingPublication(JsonNode publication) throws IOException {

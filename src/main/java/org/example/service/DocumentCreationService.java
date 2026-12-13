@@ -590,6 +590,7 @@ public final class DocumentCreationService {
             // Незавершённые операции уже валидированы в validateDocumentMetadata; при наличии возвращаем их в ответе
             JsonNode pendingStatusEvent = documentProperty.value().get("pendingStatusEvent");
             JsonNode pendingPublication = documentProperty.value().get("pendingPublication");
+            JsonNode pendingUpdate = documentProperty.value().get("pendingUpdate");
             
             if (pendingStatusEvent != null) {
                 result.set("pending_status_event", pendingStatusEvent);
@@ -597,6 +598,9 @@ public final class DocumentCreationService {
             
             if (pendingPublication != null) {
                 result.set("pending_publication", pendingPublication);
+            }
+            if (pendingUpdate != null) {
+                result.set("pending_update", pendingUpdate);
             }
             
             // Проверяем согласованность версий

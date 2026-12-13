@@ -284,7 +284,8 @@ public final class DocumentStatusService {
         String currentStatus = value.get("status").asText();
         int currentPageVersion = value.get("currentPageVersion").asInt();
         boolean hasPending = (value.has("pendingStatusEvent") && !value.get("pendingStatusEvent").isNull())
-                || (value.has("pendingPublication") && !value.get("pendingPublication").isNull());
+                || (value.has("pendingPublication") && !value.get("pendingPublication").isNull())
+                || (value.has("pendingUpdate") && !value.get("pendingUpdate").isNull());
 
         return new DocumentState(pageId, pageTitle, spaceKey, actualPageVersion,
                 doc, currentStatus, currentPageVersion, hasPending);

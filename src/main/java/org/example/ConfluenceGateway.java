@@ -7,6 +7,16 @@ public interface ConfluenceGateway {
     String getPage(String pageId)
             throws IOException, InterruptedException;
 
+    /** Reads an exact historical page version (Confluence status=historical). */
+    default String getPageVersion(String pageId, int version) throws IOException, InterruptedException {
+        throw new UnsupportedOperationException("Historical page reads are not supported by this gateway");
+    }
+
+    /** Moves a current page to the Confluence trash. */
+    default String deletePage(String pageId) throws IOException, InterruptedException {
+        throw new UnsupportedOperationException("Page deletion is not supported by this gateway");
+    }
+
     String getContentProperty(String pageId, String key)
             throws IOException, InterruptedException;
 

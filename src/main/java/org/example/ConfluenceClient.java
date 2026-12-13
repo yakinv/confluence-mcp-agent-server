@@ -42,6 +42,27 @@ public class ConfluenceClient implements ConfluenceGateway {
         return sendRequest("GET", uri, null);
     }
 
+    /** Reads a specific historical page version without relying on the current page representation. */
+    @Override
+    public String getPageVersion(String pageId, int version) throws IOException, InterruptedException {
+        validatePageId(pageId);
+        if (version < 1) {
+            throw new IllegalArgumentException("version must be positive");
+        }
+        URI uri = URI.create(config.baseUrl() + "/rest/api/content/" + pageId
+                + "?status=historical&version=" + version
+                + "&expand=body.storage,version,space");
+        return sendRequest("GET", uri, null);
+    }
+
+    /** Moves a current page to the Confluence trash (does not purge it permanently). */
+    @Override
+    public String deletePage(String pageId) throws IOException, InterruptedException {
+        validatePageId(pageId);
+        URI uri = URI.create(config.baseUrl() + "/rest/api/content/" + pageId);
+        return sendRequest("DELETE", uri, null);
+    }
+
     /** Creates a Confluence page from a JSON payload in Storage Format. */
     public String createPage(String jsonPayload) throws IOException, InterruptedException {
         if (jsonPayload == null || jsonPayload.isBlank()) {

@@ -146,7 +146,8 @@ public final class PageService {
             if (!"draft".equals(status)) {
                 throw new IllegalStateException("Managed documents can be updated only in draft status; current status: " + status);
             }
-            if (metadata.hasNonNull("pendingStatusEvent") || metadata.hasNonNull("pendingPublication")) {
+            if (metadata.hasNonNull("pendingStatusEvent") || metadata.hasNonNull("pendingPublication")
+                    || metadata.hasNonNull("pendingUpdate")) {
                 throw new IllegalStateException("Managed document has a pending operation; recover it before updating");
             }
             int metadataVersion = metadata.path("currentPageVersion").asInt(0);

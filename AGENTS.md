@@ -16,7 +16,7 @@
 ```
 src/
 ├── main/java/org/example/
-│   ├── ConfluenceMcpServer.java   # Точка входа, регистрация 10 MCP-инструментов
+│   ├── ConfluenceMcpServer.java   # Точка входа, регистрация 13 MCP-инструментов
 │   ├── ConfluenceClient.java      # HTTP-клиент Confluence REST API
 │   ├── ConfluenceApiException.java
 │   ├── config/
@@ -27,6 +27,7 @@ src/
 │       ├── PageService.java       # Логика create_page / update_page
 │       ├── DocumentCreationService.java # Управляемые документы и метаданные
 │       ├── DocumentStatusService.java   # Переходы статусов
+│       ├── DocumentUpdateService.java   # Рабочие копии и обновление опубликованных документов
 │       ├── DocumentMetadataValidator.java
 │       ├── StatusHistoryValidator.java
 │       └── TemplateService.java   # Логика шаблонов
@@ -119,7 +120,7 @@ mvn test
 
 ## Использование MCP сервера
 
-Сервер предоставляет девять инструментов:
+Сервер предоставляет тринадцать инструментов:
 - `search_pages` - поиск страниц по тексту
 - `list_pages` - постраничный список страниц пространства
 - `get_page` - получение конкретной страницы по ID
@@ -128,6 +129,10 @@ mvn test
 - `create_page` - создание черновика под `CONFLUENCE_DRAFTS_PARENT_ID` (поддерживает `dry_run`)
 - `create_document` - создание управляемого ИИ-документа по шаблону
 - `update_page` - обновление существующей страницы (автоматически инкрементирует версию, поддерживает `dry_run`)
+- `update_document_status` - переход статуса управляемого документа с Elicitation
+- `publish_document` - первоначальная публикация одобренного документа
+- `create_document_update` - создание временной копии опубликованного документа для обновления
+- `publish_document_update` - применение утверждённого обновления к основной странице с Elicitation
 - `get_document_metadata` - чтение метаданных с проверкой согласованности истории статусов
 
 ### Особенности использования MCP сервера

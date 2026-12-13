@@ -66,6 +66,28 @@ class ConfluenceClientTest {
     }
 
     @Test
+    void readsExactHistoricalPageVersion() {
+        assertThrows(ConfluenceApiException.class, () -> client().getPageVersion("123", 7));
+        assertEquals("GET", lastMethod.get());
+        assertTrue(lastPath.get().contains("status=historical"));
+        assertTrue(lastPath.get().contains("version=7"));
+        assertTrue(lastPath.get().contains("expand=body.storage,version,space"));
+    }
+
+    @Test
+    void deletesPageUsingCurrentPageEndpoint() {
+        assertThrows(ConfluenceApiException.class, () -> client().deletePage("123"));
+        assertEquals("DELETE", lastMethod.get());
+        assertEquals("/rest/api/content/123", lastPath.get());
+    }
+
+    @Test
+    void rejectsInvalidHistoricalVersionBeforeHttpCall() {
+        assertThrows(IllegalArgumentException.class, () -> client().getPageVersion("123", 0));
+        assertNull(lastMethod.get());
+    }
+
+    @Test
     void mapsHttpStatusToSafeApiException() {
         ConfluenceApiException error = assertThrows(
                 ConfluenceApiException.class,
