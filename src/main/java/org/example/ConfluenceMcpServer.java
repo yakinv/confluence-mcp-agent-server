@@ -14,6 +14,7 @@ import org.example.service.UpdatePageException;
 import org.example.service.DocumentCreationService;
 import org.example.service.DocumentStatusService;
 import org.example.service.DocumentUpdateService;
+import org.example.service.DraftVersionSyncService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -72,6 +73,8 @@ public class ConfluenceMcpServer {
         server.addTool(withLogging("create_page", createCreatePageTool(pageService)));
         DocumentCreationService documentCreationService = new DocumentCreationService(confluenceClient);
         server.addTool(withLogging("create_document", createCreateDocumentTool(documentCreationService)));
+        DraftVersionSyncService draftVersionSyncService = new DraftVersionSyncService(confluenceClient);
+        server.addTool(withLogging("sync_document_draft", createSyncDocumentDraftTool(draftVersionSyncService)));
         DocumentStatusService documentStatusService = new DocumentStatusService(confluenceClient);
         server.addTool(withLogging("update_document_status",
                 createUpdateDocumentStatusTool(documentStatusService, elicitationSemaphore)));
@@ -96,7 +99,8 @@ public class ConfluenceMcpServer {
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, get_page_template, "
                 + "list_templates, create_page, create_document, update_document_status, "
-                + "publish_document, update_page, get_document_metadata. "
+                + "publish_document, update_page, create_document_update, publish_document_update, "
+                + "sync_document_draft, get_document_metadata. "
                 + "Elicitation: requestTimeout={}s, maxConcurrent={}",
                 elicitationConfig.requestTimeout().toSeconds(), elicitationConfig.maxConcurrent());
 
@@ -487,7 +491,7 @@ public class ConfluenceMcpServer {
         );
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("update_document_status", schema)
-                        .description("Выполняет переход статуса управляемого ИИ-документа: draft→review, review→draft, review→approved, draft→rejected, review→rejected. Переходы, требующие подтверждения, запрашивают Elicitation у пользователя; published недоступен. Возвращает типизированный результат с кодом исхода (OK, INVALID_TRANSITION, REASON_REQUIRED, PENDING_OPERATION_EXISTS, VERSION_MISMATCH, DECLINED_BY_USER, CONFIRMATION_*, STATE_CHANGED_AFTER_CONFIRMATION, CONFLICT_409, PARTIAL_FAILURE).")
+                        .description("Выполняет переход статуса управляемого ИИ-документа: draft→review, review→draft, review→approved, draft→rejected, review→rejected. Переходы, требующие подтверждения, запрашивают Elicitation у пользователя; published недоступен. Возвращает типизированный результат с кодом исхода (OK, INVALID_TRANSITION, REASON_REQUIRED, PENDING_OPERATION_EXISTS, VERSION_MISMATCH, DECLINED_BY_USER, CONFIRMATION_*, STATE_CHANGED_AFTER_CONFIRMATION, CONFLICT_409, PARTIAL_FAILURE). При VERSION_MISMATCH для документа в draft сначала проверьте возможность sync_document_draft.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
@@ -626,6 +630,28 @@ private static McpSchema.CallToolResult failure(Exception e) {
                                 .build()))
                 .isError(true)
                 .build();
+    }
+
+
+    static McpServerFeatures.SyncToolSpecification createSyncDocumentDraftTool(
+            DraftVersionSyncService draftVersionSyncService) {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of("page_id", Map.of("type", "string",
+                        "description", "Числовой ID управляемого документа в статусе draft")),
+                "required", List.of("page_id"));
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("sync_document_draft", schema)
+                        .description("Синхронизирует currentPageVersion метаданных ai-document с фактической версией страницы Confluence. Разрешено только для управляемых документов в статусе draft без незавершённых операций. Поддерживает обычные черновики и рабочие копии; для рабочей копии дополнительно проверяет, что исходный опубликованный документ не изменился. Содержимое страницы не меняет; CAS без автоматических повторов.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        String pageId = getRequiredString(request.arguments(), "page_id");
+                        var result = draftVersionSyncService.sync(pageId);
+                        return success(mapper.writeValueAsString(result));
+                    } catch (Exception e) { return failure(e); }
+                }).build();
     }
 
     static McpServerFeatures.SyncToolSpecification createCreateDocumentUpdateTool(

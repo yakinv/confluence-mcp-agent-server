@@ -73,3 +73,43 @@ PUT основной страницы содержит `id`, `type`, `title`, `s
 - 37 тестов `ConfluenceClientTest` выполнены локальным тестовым harness, включая новые проверки исторического GET и DELETE endpoint.
 - Это не официальный запуск JUnit/Surefire. В контейнере отсутствуют Maven и Maven Wrapper; попытка установить Maven не завершилась в доступное время. Следовательно, нельзя считать доказанным прохождение полного набора тестов или интеграционного профиля.
 - Поведение исторического GET, PUT без `ancestors` и DELETE на реальном Confluence DC 8.2.3 не проверено. Это обязательные сценарии последующей интеграционной проверки до production-использования.
+
+## Live integration test for working-copy creation
+
+A real-Confluence integration test is available as
+`src/test/java/org/example/ConfluenceCreateDocumentUpdateIT.java`.
+It invokes `DocumentUpdateService.createDocumentUpdate` against an explicitly
+configured, already-published managed document and verifies the resulting page,
+all three content properties, status history, and the unchanged source page.
+
+The test is included in the existing Maven `integration` profile and is gated by
+`CONFLUENCE_INTEGRATION_TEST=true`. Configure these additional variables in the
+shell that launches Maven:
+
+- `CONFLUENCE_TEST_UPDATE_SOURCE_PAGE_ID`: ID of a managed document whose status
+  is `published` and whose metadata/history are consistent.
+- `CONFLUENCE_TEST_DRAFTS_PARENT_ID`: page ID of a drafts parent in the same space.
+
+The test uses the normal `CONFLUENCE_BASE_URL` and `CONFLUENCE_TOKEN` settings.
+It performs exactly one create call and never retries automatically. A successful
+working copy is retained for inspection; a partially initialized copy is also
+retained to preserve diagnostic evidence. The source page is read-only throughout.
+
+Run it from PowerShell after setting the variables:
+
+```powershell
+$env:CONFLUENCE_INTEGRATION_TEST = "true"
+$env:CONFLUENCE_TEST_UPDATE_SOURCE_PAGE_ID = "<published-page-id>"
+$env:CONFLUENCE_TEST_DRAFTS_PARENT_ID = "<drafts-parent-page-id>"
+mvn -Pintegration -Dit.test=ConfluenceCreateDocumentUpdateIT verify
+```
+
+Confluence HTTP failures continue to use a sanitized exception message for normal
+application/MCP callers. The raw response body is retained only in a package-private
+diagnostic accessor and printed by this integration test (truncated to 4,000
+characters), alongside the HTTP status. The Authorization header is never logged.
+
+
+## Confluence title uniqueness correction
+
+Confluence rejects creating a second page with the same title in one space. The working copy therefore uses a unique `[update <8-char-id>]` suffix and stores that initial technical title in `ai-document-update.workingCopyInitialTitle`. On publication, an unchanged technical title is mapped back to the original `sourceTitle`; a user-edited working-copy title is applied as-is. The live integration test asserts this metadata and title distinction.
