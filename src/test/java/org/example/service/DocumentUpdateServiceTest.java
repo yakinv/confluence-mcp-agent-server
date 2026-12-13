@@ -59,6 +59,9 @@ class DocumentUpdateServiceTest {
         assertEquals(5, update.path("sourcePageVersion").asInt());
         assertEquals(5, gw.property(SOURCE, "ai-document").path("currentPageVersion").asInt());
         assertEquals("Published specification", update.path("sourceTitle").asText());
+        assertEquals(gw.page("200").path("title").asText(), update.path("workingCopyInitialTitle").asText());
+        assertNotEquals("Published specification", gw.page("200").path("title").asText(),
+                "The working copy must have a unique title in the same Confluence space");
         assertEquals("<p>v1</p>", gw.page("200").path("body").path("storage").path("value").asText());
         assertEquals("draft", gw.property("200", "ai-document").path("status").asText());
     }
@@ -102,6 +105,20 @@ class DocumentUpdateServiceTest {
         assertTrue(gw.trashed.contains("200"));
         assertEquals("content_update", gw.property(SOURCE, "ai-document-status-history")
                 .path("events").get(3).path("eventType").asText());
+    }
+
+
+    @Test
+    void restoresSourceTitleWhenTechnicalWorkingCopyTitleWasNotEdited() throws Exception {
+        FakeGateway gw = preparedGateway();
+        String initialWorkingTitle = gw.property("200", "ai-document-update")
+                .path("workingCopyInitialTitle").asText();
+        gw.pages.get("200").put("title", initialWorkingTitle);
+
+        DocumentUpdateResult result = service(gw).publishDocumentUpdate("200", confirmed());
+
+        assertTrue(result.success(), result.error_message());
+        assertEquals("Published specification", gw.page(SOURCE).path("title").asText());
     }
 
     @Test

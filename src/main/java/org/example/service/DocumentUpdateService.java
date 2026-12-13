@@ -115,9 +115,14 @@ public final class DocumentUpdateService {
         }
 
         String updateId = UUID.randomUUID().toString();
+        // Confluence requires page titles to be unique within a space. The working
+        // copy therefore gets a temporary, deterministic-for-this-operation title.
+        // If the user leaves it untouched, publication restores sourceTitle; if the
+        // user edits it, the edited title is applied to the permanent page.
+        String initialWorkingTitle = workingCopyTitle(title, updateId);
         ObjectNode pagePayload = mapper.createObjectNode();
         pagePayload.put("type", "page");
-        pagePayload.put("title", title);
+        pagePayload.put("title", initialWorkingTitle);
         pagePayload.putObject("space").put("key", spaceKey);
         pagePayload.putObject("body").putObject("storage").put("value", body).put("representation", "storage");
         pagePayload.putArray("ancestors").addObject().put("id", draftsParentId);
@@ -160,6 +165,7 @@ public final class DocumentUpdateService {
             updateValue.put("sourcePageId", sourcePageId);
             updateValue.put("sourcePageVersion", sourceVersion);
             updateValue.put("sourceTitle", title);
+            updateValue.put("workingCopyInitialTitle", initialWorkingTitle);
             updateValue.put("sourceContentSha256", sha256(body));
             updateValue.put("changeSummary", changeSummary.trim());
             updateValue.put("createdAt", now);
@@ -231,6 +237,7 @@ public final class DocumentUpdateService {
                 working.changeSummary, source.version, null,
                 List.of("Заголовок и содержимое опубликованной страницы будут заменены утверждённой рабочей копией.",
                         "ID, URL, пространство и текущий родитель основной страницы сохраняются.",
+                        "Если технический заголовок рабочей копии не менялся, исходный заголовок будет сохранён; изменённый заголовок будет применён.",
                         "После проверки успешного обновления рабочая копия будет перемещена в корзину Confluence."),
                 List.of());
         ConfirmationResult confirmation = provider.confirm(request);
@@ -320,11 +327,13 @@ public final class DocumentUpdateService {
                 source.version, working.updateId, "CONFIRMED", false, false,
                 "Could not reserve source page; no page PUT was attempted", false, Map.of());
 
+        String publishedTitle = working.title.equals(working.initialWorkingTitle)
+                ? working.sourceTitle : working.title;
         int nextVersion = source.version + 1;
         ObjectNode pagePayload = mapper.createObjectNode();
         pagePayload.put("id", source.id);
         pagePayload.put("type", "page");
-        pagePayload.put("title", working.title);
+        pagePayload.put("title", publishedTitle);
         pagePayload.putObject("space").put("key", source.spaceKey);
         pagePayload.putObject("body").putObject("storage").put("value", working.body)
                 .put("representation", "storage");
@@ -349,7 +358,7 @@ public final class DocumentUpdateService {
         }
 
         JsonNode verified = readPage(source.id, false, 0);
-        if (pageVersion(verified) != nextVersion || !working.title.equals(verified.path("title").asText())
+        if (pageVersion(verified) != nextVersion || !publishedTitle.equals(verified.path("title").asText())
                 || !working.body.equals(verified.path("body").path("storage").path("value").asText(null))) {
             return result(false, "PARTIAL_FAILURE", source.id, workingPageId, pageVersion(verified),
                     working.updateId, "CONFIRMED", false, false,
@@ -428,6 +437,7 @@ public final class DocumentUpdateService {
         JsonNode value = update.value();
         if (value.path("schemaVersion").asInt() != 1 || !isPageId(value.path("sourcePageId").asText())
                 || !isUuid(value.path("updateId").asText()) || value.path("sourcePageVersion").asInt(0) < 1
+                || value.path("sourceTitle").asText("").isBlank()
                 || !value.path("sourceContentSha256").asText("").matches("[0-9a-f]{64}")
                 || value.path("changeSummary").asText("").isBlank()) {
             throw new UpdateNotReady("INVALID_UPDATE_METADATA", "Working-copy ai-document-update metadata is invalid");
@@ -442,7 +452,9 @@ public final class DocumentUpdateService {
         }
         return new WorkingState(pageId, value.path("sourcePageId").asText(), value.path("sourcePageVersion").asInt(),
                 value.path("sourceTitle").asText(""), value.path("sourceContentSha256").asText(),
-                value.path("changeSummary").asText(""), value.path("updateId").asText(), page.path("title").asText(""),
+                value.path("changeSummary").asText(""), value.path("updateId").asText(),
+                value.path("workingCopyInitialTitle").asText(value.path("sourceTitle").asText("")),
+                page.path("title").asText(""),
                 page.path("body").path("storage").path("value").asText(null), version,
                 page.path("space").path("key").asText(""), doc.value().path("status").asText(), doc);
     }
@@ -537,6 +549,14 @@ public final class DocumentUpdateService {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }
         catch (Exception e) { throw new IOException("Could not calculate content fingerprint", e); }
     }
+    private static String workingCopyTitle(String sourceTitle, String updateId) {
+        String marker = " [update " + updateId.substring(0, 8) + "]";
+        int maxBaseLength = MAX_TITLE_LENGTH - marker.length();
+        String base = sourceTitle.length() <= maxBaseLength
+                ? sourceTitle : sourceTitle.substring(0, maxBaseLength);
+        return base + marker;
+    }
+
     private static boolean isPageId(String value) { return value != null && value.matches("\\d+"); }
     private static boolean isUuid(String value) { try { return UUID.fromString(value).toString().equals(value); } catch (Exception e) { return false; } }
 
@@ -551,7 +571,8 @@ public final class DocumentUpdateService {
     }
 
     private record WorkingState(String pageId, String sourceId, int sourceVersion, String sourceTitle,
-            String sourceHash, String changeSummary, String updateId, String title, String body,
+            String sourceHash, String changeSummary, String updateId, String initialWorkingTitle,
+            String title, String body,
             int pageVersion, String spaceKey, String status, ContentPropertyRecord doc) { }
     private record SourceState(String id, String title, String spaceKey, int version, String body,
             ContentPropertyRecord doc) { }

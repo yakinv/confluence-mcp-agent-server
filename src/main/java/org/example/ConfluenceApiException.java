@@ -2,17 +2,28 @@ package org.example;
 
 import java.io.IOException;
 
-/** An HTTP error returned by the Confluence REST API. The response body is intentionally not exposed. */
+/** An HTTP error returned by Confluence; response details are available only to same-package diagnostics. */
 public final class ConfluenceApiException extends IOException {
     private final int statusCode;
+    private final String responseBody;
 
     public ConfluenceApiException(int statusCode) {
+        this(statusCode, null);
+    }
+
+    public ConfluenceApiException(int statusCode, String responseBody) {
         super(buildMessage(statusCode));
         this.statusCode = statusCode;
+        this.responseBody = responseBody;
     }
 
     public int statusCode() {
         return statusCode;
+    }
+
+    /** Package-private: available to same-package integration tests, never included in MCP messages. */
+    String responseBodyForDiagnostics() {
+        return responseBody;
     }
 
     private static String buildMessage(int statusCode) {

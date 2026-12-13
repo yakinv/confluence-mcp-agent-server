@@ -358,7 +358,7 @@ public class ConfluenceClient implements ConfluenceGateway {
                     method, uri, status, elapsedMs);
             // Do not return the raw response body to the model: it may contain
             // internal diagnostics or sensitive content.
-            throw new ConfluenceApiException(status);
+            throw new ConfluenceApiException(status, response.body());
         }
         log.info("Confluence API request ok: {} {} -> {} ({} ms)",
                 method, uri, status, elapsedMs);
