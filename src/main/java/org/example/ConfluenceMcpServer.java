@@ -4,10 +4,12 @@ import io.modelcontextprotocol.json.McpJsonDefaults;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.config.ElicitationConfig;
+import org.example.config.PublishTargetsConfig;
 import org.example.confirmation.ElicitationConfirmationProvider;
 import org.example.confirmation.ExchangeElicitationTransport;
 import org.example.confirmation.UserConfirmationProvider;
 import org.example.service.PageService;
+import org.example.service.PublicationService;
 import org.example.service.UpdatePageException;
 import org.example.service.DocumentCreationService;
 import org.example.service.DocumentStatusService;
@@ -72,6 +74,13 @@ public class ConfluenceMcpServer {
         DocumentStatusService documentStatusService = new DocumentStatusService(confluenceClient);
         server.addTool(withLogging("update_document_status",
                 createUpdateDocumentStatusTool(documentStatusService, elicitationSemaphore)));
+        PublicationService publicationService = new PublicationService(
+                confluenceClient, PublishTargetsConfig.fromEnvironment().targets());
+        server.addTool(withLogging("publish_document",
+                createPublishDocumentTool(publicationService,
+                        exchange -> req -> new ElicitationConfirmationProvider(
+                                new ExchangeElicitationTransport(exchange), elicitationSemaphore)
+                                .confirm(req))));
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
         server.addTool(withLogging("get_document_metadata", createGetDocumentMetadataTool(documentCreationService)));
 
@@ -81,7 +90,7 @@ public class ConfluenceMcpServer {
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, get_page_template, "
                 + "list_templates, create_page, create_document, update_document_status, "
-                + "update_page, get_document_metadata. "
+                + "publish_document, update_page, get_document_metadata. "
                 + "Elicitation: requestTimeout={}s, maxConcurrent={}",
                 elicitationConfig.requestTimeout().toSeconds(), elicitationConfig.maxConcurrent());
 
@@ -485,6 +494,40 @@ public class ConfluenceMcpServer {
                                 .confirm(req);
                         var result = documentStatusService.updateDocumentStatus(
                                 pageId, targetStatus, reason, provider);
+                        return success(mapper.writeValueAsString(result));
+                    } catch (Exception e) {
+                        return failure(e);
+                    }
+                })
+                .build();
+    }
+
+    static McpServerFeatures.SyncToolSpecification createPublishDocumentTool(
+            PublicationService publicationService,
+            java.util.function.Function<McpSyncServerExchange, UserConfirmationProvider> providerFactory) {
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "page_id", Map.of("type", "string", "description", "Числовой ID управляемого ИИ-документа со статусом approved"),
+                        "space_key", Map.of("type", "string", "description", "Ключ пространства целевой родительской страницы; пара (space_key, target_parent_page_id) должна входить в allowlist CONFLUENCE_PUBLISH_TARGETS"),
+                        "target_parent_page_id", Map.of("type", "string", "description", "ID целевой родительской страницы в том же пространстве; пара (space_key, target_parent_page_id) должна входить в allowlist CONFLUENCE_PUBLISH_TARGETS")
+                ),
+                "required", List.of("page_id", "space_key", "target_parent_page_id")
+        );
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("publish_document", schema)
+                        .description("Опубликовывает управляемый ИИ-документ со статусом approved, перемещая его в настроенную целевую родительскую страницу в том же Confluence space. Целевая пара (space_key, target_parent_page_id) ограничена allowlist CONFLUENCE_PUBLISH_TARGETS; клиент не может выбрать произвольную цель. Операция требует подтверждения пользователя через Elicitation. Возвращает типизированный результат с кодом исхода (OK, INVALID_ARGUMENT, PUBLISH_TARGETS_NOT_CONFIGURED, PUBLISH_TARGET_NOT_ALLOWED, INVALID_STATUS, PENDING_OPERATION_EXISTS, STATE_CHANGED_AFTER_CONFIRMATION, CONFLICT_409, PARTIAL_FAILURE и др.).")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        String pageId = getRequiredString(args, "page_id");
+                        String spaceKey = getRequiredString(args, "space_key");
+                        String targetParentPageId = getRequiredString(args, "target_parent_page_id");
+                        UserConfirmationProvider provider = providerFactory.apply(exchange);
+                        var result = publicationService.publishDocument(
+                                pageId, spaceKey, targetParentPageId, provider);
                         return success(mapper.writeValueAsString(result));
                     } catch (Exception e) {
                         return failure(e);
