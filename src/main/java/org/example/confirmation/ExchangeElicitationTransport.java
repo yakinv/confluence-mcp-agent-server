@@ -7,8 +7,11 @@ import io.modelcontextprotocol.spec.McpSchema;
  * Production {@link ElicitationTransport} backed by {@link McpSyncServerExchange}.
  *
  * <p>The only class in the confirmation package that calls the SDK exchange
- * directly. Capability check follows design section 7.1: the client must
- * declare {@code elicitation.form}.
+ * directly. Capability check follows the MCP 2025-11-25 specification: the
+ * client must declare the {@code elicitation} capability, and form mode is
+ * supported when {@code elicitation.form} is present or when the elicitation
+ * object is empty ({@code {}}), the latter being equivalent to form-only per
+ * the spec. A URL-only capability does not imply form-mode support.
  *
  * <p>Timeout normalization: in mcp-core 2.2.0 an expired request timeout is
  * surfaced by {@code McpSyncServerExchange.createElicitation} as a
@@ -32,9 +35,17 @@ public final class ExchangeElicitationTransport implements ElicitationTransport 
     @Override
     public boolean supportsFormElicitation() {
         McpSchema.ClientCapabilities capabilities = exchange.getClientCapabilities();
-        return capabilities != null
-                && capabilities.elicitation() != null
-                && capabilities.elicitation().form() != null;
+        if (capabilities == null || capabilities.elicitation() == null) {
+            return false;
+        }
+        // Per the MCP 2025-11-25 specification, an empty elicitation object {@code {}}
+        // is equivalent to declaring support for form mode only. In SDK 2.2.0 such an
+        // object deserializes to {@code form == null && url == null}, so form mode is
+        // supported when {@code form} is explicitly present OR when {@code url} is absent
+        // (the empty-object case). A URL-only capability ({@code form == null, url != null})
+        // does NOT imply form-mode support.
+        return capabilities.elicitation().form() != null
+                || capabilities.elicitation().url() == null;
     }
 
     @Override
