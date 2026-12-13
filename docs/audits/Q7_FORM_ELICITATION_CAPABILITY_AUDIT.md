@@ -196,6 +196,119 @@ E.settings?.elicitation !== false && a && p && b.setElicitationConfig({ui:p, all
 
 ---
 
+## 8. Live-проверка (Q7) — headless VeAI
+
+- **Дата и время:** 2026-12-13 14:55 (+03:00) / `2026-12-13T11:55Z`.
+- **Цель:** воспроизвести состояние «клиент не объявляет `elicitation.form`» живым headless-вызовом `update_document_status` и зафиксировать исход `CONFIRMATION_UNAVAILABLE` + отсутствие записи в Confluence.
+
+### 8.1 Способ запуска headless VeAI
+
+- Команда (в каталоге проекта `C:\develop\trobot\confluence-mcp-server`):
+  ```
+  veai --mode json --model custom-localhost-1235/qwen/qwen3.8-27b -p "<промпт: один вызов update_document_status, page_id=3965040, target_status=approved, не повторять>" < /dev/null
+  ```
+- **Отдельный процесс:** `veai` запущен как отдельный процесс (print/JSON-режим, без UI) — **не** рабочая интерактивная сессия. Рабочая сессия оставалась запущенной и не использовалась для headless-вызова.
+- **Отдельное MCP-соединение:** headless-процесс сам поднял проектный STDIO-сервер `confluence-mcp` (одобрение `project-server-approvals.json` → `c:/develop/trobot/confluence-mcp-server` → `own:confluence-mcp: allow`).
+- **Актуальный JAR:** `<project>/.veai/mcp.json` → `run-confluence-mcp.bat` → `java -jar target/confluence-mcp-server-1.0-SNAPSHOT-jar-with-dependencies.jar` (JAR от 2026-12-13 10:33) — тот же артефакт, что использует рабочая сессия. Конфигурация и JAR не изменялись.
+- **Отсутствие UI:** print/JSON-режим → `hasUI == false` → `elicitationConfig` не устанавливается → `elicitation.form` **не** объявляется (см. раздел 3.2). Глобальные настройки не менялись, Brave mode не запускался.
+
+### 8.2 Исходные метаданные (до вызова, `get_document_metadata`, page_id `3965040`)
+
+| Поле | Значение |
+|---|---|
+| `status` | `review` |
+| `currentPageVersion` | `1` |
+| `updatedAt` | `2026-12-13T08:34:41.420083100Z` |
+| `version_consistent` | `true` |
+| `history_consistent` | `true` |
+| `is_managed_document` | `true` |
+| `pendingStatusEvent` | отсутствует |
+
+Состояние соответствует ожидаемому (статус `review`, история и версии консистентны, pending-операций нет) — шаг 1 пройден.
+
+### 8.3 Полный ответ `update_document_status` (headless)
+
+**ФАКТ:** вызов выполнен **один раз** и отклонён на этапе валидации аргументов по MCP-схеме — **до** бизнес-логики и capability-проверки. Ожидаемый `code=CONFIRMATION_UNAVAILABLE` **не получен**.
+
+- Текст ответа инструмента (дословно):
+  > `Failed to call tool: data/page_id must be string`
+  >
+  > Expected parameters:
+  > - `reason` (string) — Причина перехода; обязательна для review→draft и *→rejected, необязательна для остальных
+  > - `target_status` (enum: `draft`, `review`, `approved`, `rejected`) *required*
+  > - `page_id` (string) *required* — Числовой ID управляемого ИИ-документа
+- Детали вызова (из события `toolResult`): `{ "mode": "call", "error": "call_failed", "server": "confluence-mcp", "tool": "update_document_status", "canonicalTool": "confluence-mcp_update_document_status", "message": "data/page_id must be string" }`, `isError: true`.
+- **Причина (ФАКТ):** модель передала `page_id` как **число** `3965040`, тогда как схема инструмента требует **строку** (`"3965040"`). Ошибка валидации типов на стороне MCP-клиента/схемы, а не серверная логика подтверждения.
+
+### 8.4 Итоговые метаданные (после вызова, `get_document_metadata`, page_id `3965040`)
+
+| Поле | Значение |
+|---|---|
+| `status` | `review` |
+| `currentPageVersion` | `1` |
+| `updatedAt` | `2026-12-13T08:34:41.420083100Z` |
+| `version_consistent` | `true` |
+| `history_consistent` | `true` |
+| `is_managed_document` | `true` |
+| `pendingStatusEvent` | отсутствует |
+
+### 8.5 Сравнение до/после
+
+- **Полное совпадение** исходного и итогового состояния: `status`, `currentPageVersion`, `updatedAt`, `version_consistent`, `history_consistent`, `pendingStatusEvent` не изменились.
+- **Записей в Confluence не произошло** (согласуется с тем, что вызов отклонён до бизнес-логики).
+
+### 8.6 Факты и предположения
+
+- **ФАКТ:** headless-вызов `update_document_status` выполнен один раз, отклонён на валидации схемы (`page_id` числом вместо строки), до capability-проверки/`confirm()`; состояние документа не изменилось; повторный вызов **не** выполнялся (явный запрет задачи).
+- **ФАКТ:** headless-процесс — отдельный, с отдельным MCP-соединением и тем же актуальным JAR; UI отсутствует, `elicitation.form` не объявляется (по коду клиента, раздел 3.2).
+- **ПРЕДПОЛОЖЕНИЕ (первый прогон):** при корректном `page_id` (строка) вызов дойдёт до `confirm()` и вернёт `CONFIRMATION_UNAVAILABLE` без записи. Основание — код и тест (разделы 1–2). **Подтверждено живым прогоном в 8.8.**
+
+### 8.7 Ограничения этой live-проверки
+
+- **L7.** Первый прогон не подтвердил поведение: вызов не дошёл до capability-проверки из-за ошибки типов аргумента (`page_id` числом). Поведение подтверждено повторной попыткой (8.8).
+- **L8.** Повторный вызов с корректным `page_id` (строкой) выполнен **один раз** по явном разрешении пользователя (8.8); дополнительных попыток не было.
+- **L9.** Headless print/JSON-режим на Windows: запуск поддерживается, но официально «не поддерживается и не тестировался» (`agent-docs/ci.md`); результат может отличаться от Linux/macOS.
+- **L10.** Проверка не покрывает сценарий 3 («`elicitation` есть, `form` отсутствует») — headless-клиент опускает весь блок `elicitation` (сценарий 1/2); см. раздел 6, вариант A.
+
+### 8.8 Повторная попытка (разрешена пользователем)
+
+- **Дата и время:** 2026-12-13 15:00 (+03:00) / `2026-12-13T12:00Z`.
+- **Разрешение:** пользователь явно разрешил одну повторную попытку live-проверки.
+- **Среда:** та же подготовленная headless-среда — отдельный процесс VeAI в JSON-режиме, отдельное MCP-соединение, тот же актуальный JAR, без UI и без Form Elicitation capability.
+- **Аргументы (корректные типы):** `page_id` — строка `"3965040"`, `target_status` — строка `"approved"`.
+- **Вызов выполнен один раз; повторных попыток не было.**
+
+**Полный ответ `update_document_status` (дословно):**
+
+```json
+{"success":false,"code":"CONFIRMATION_UNAVAILABLE","page_id":"3965040","from_status":"review","to_status":"approved","page_version":1,"event_id":null,"confirmation_outcome":"CONFIRMATION_UNAVAILABLE","completed_steps":[],"error_message":"confirmation outcome: CONFIRMATION_UNAVAILABLE","retryable":false,"details":null}
+```
+
+- **Совпадение с ожидаемым:** `success=false` ✓, `code=CONFIRMATION_UNAVAILABLE` ✓, Elicitation не вызвана (сервер отказал до записи) ✓, `completed_steps=[]` (ни одного шага не выполнено) ✓, `retryable=false`.
+- **Вывод (ФАКТ):** сервер обнаружил отсутствие Form Elicitation capability и вернул `CONFIRMATION_UNAVAILABLE` **до** любой записи — цель Q7 достигнута end-to-end.
+
+**Метаданные до/после (page_id `3965040`):**
+
+| Поле | До | После |
+|---|---|---|
+| `status` | `review` | `review` |
+| `currentPageVersion` | `1` | `1` |
+| `updatedAt` | `2026-12-13T08:34:41.420083100Z` | `2026-12-13T08:34:41.420083100Z` |
+| `version_consistent` | `true` | `true` |
+| `history_consistent` | `true` | `true` |
+| `is_managed_document` | `true` | `true` |
+| `pendingStatusEvent` | отсутствует | отсутствует |
+
+- **Сравнение:** полное совпадение; записей в Confluence не произошло.
+
+### 8.9 Статус live-проверки Q7
+
+- **`LIVE_TEST_PASSED`** (подтверждено): headless-среда (отдельный процесс, актуальный JAR, без UI, без `elicitation.form`) + корректные аргументы → сервер вернул `CONFIRMATION_UNAVAILABLE` до записи; состояние документа `3965040` не изменилось.
+- **Безопасность подтверждена:** записей в Confluence не произошло, `completed_steps=[]`, метаданные до/после идентичны.
+- **Оговорка:** подтверждена форма «`elicitation` отсутствует целиком» (headless-клиент не объявляет capability). Сценарий 3 («`elicitation` есть, `form` отсутствует») по-прежнему не покрыт живым прогоном — см. раздел 6, варианты B/C.
+
+---
+
 ## Приложение. Просмотренные файлы и настройки (без секретов)
 
 **Проект `confluence-mcp-server`:**
