@@ -63,6 +63,8 @@ public class ConfluenceMcpServer {
         server.addTool(withLogging("search_pages", createSearchPagesTool(confluenceClient)));
         server.addTool(withLogging("list_pages", createListPagesTool(confluenceClient)));
         server.addTool(withLogging("get_page", createGetPageTool(confluenceClient)));
+        server.addTool(withLogging("list_page_versions", createListPageVersionsTool(confluenceClient)));
+        server.addTool(withLogging("get_page_version", createGetPageVersionTool(confluenceClient)));
         server.addTool(withLogging("get_page_template", createGetPageTemplateTool(confluenceClient, templateService)));
         server.addTool(withLogging("list_templates", createListTemplatesTool(
                 () -> System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"),
@@ -97,7 +99,7 @@ public class ConfluenceMcpServer {
         // stdout используется для обмена сообщениями MCP.
         // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
         log.info("Confluence MCP server started. Registered tools: "
-                + "search_pages, list_pages, get_page, get_page_template, "
+                + "search_pages, list_pages, get_page, list_page_versions, get_page_version, get_page_template, "
                 + "list_templates, create_page, create_document, "
                 + "publish_document, update_page, create_document_update, publish_document_update, discard_document_draft, "
                 + "sync_document_draft, get_document_metadata. "
@@ -236,6 +238,61 @@ public class ConfluenceMcpServer {
 
                         String result = client.getPage(pageId);
                         return success(result);
+                    } catch (Exception e) {
+                        return failure(e);
+                    }
+                })
+                .build();
+    }
+
+    private static McpServerFeatures.SyncToolSpecification createListPageVersionsTool(ConfluenceClient client) {
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "page_id", Map.of("type", "string", "description", "Числовой ID страницы Confluence"),
+                        "start", Map.of("type", "integer", "minimum", 0, "description", "Смещение; по умолчанию 0"),
+                        "limit", Map.of("type", "integer", "minimum", 1, "maximum", 100, "description", "Количество версий; по умолчанию 25, максимум 100")
+                ),
+                "required", List.of("page_id")
+        );
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("list_page_versions", schema)
+                        .description("Возвращает историю версий страницы: номер, дату, автора, комментарий и признак minor edit. Используйте start/limit для постраничной выдачи.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        String pageId = getRequiredString(args, "page_id");
+                        int start = getOptionalInteger(args, "start", 0);
+                        int limit = getOptionalInteger(args, "limit", 25);
+                        return success(client.listPageVersions(pageId, start, limit));
+                    } catch (Exception e) {
+                        return failure(e);
+                    }
+                })
+                .build();
+    }
+
+    private static McpServerFeatures.SyncToolSpecification createGetPageVersionTool(ConfluenceClient client) {
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "page_id", Map.of("type", "string", "description", "Числовой ID страницы Confluence"),
+                        "version", Map.of("type", "integer", "minimum", 1, "description", "Номер исторической версии страницы")
+                ),
+                "required", List.of("page_id", "version")
+        );
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("get_page_version", schema)
+                        .description("Читает полное содержимое конкретной исторической версии страницы, включая body.storage. Ничего не изменяет.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        Map<String, Object> args = request.arguments();
+                        String pageId = getRequiredString(args, "page_id");
+                        int version = getOptionalInteger(args, "version", -1);
+                        if (version < 1) throw new IllegalArgumentException("Argument 'version' must be a positive integer");
+                        return success(client.getPageVersion(pageId, version));
                     } catch (Exception e) {
                         return failure(e);
                     }

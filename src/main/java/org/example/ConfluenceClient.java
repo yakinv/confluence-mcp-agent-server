@@ -42,6 +42,21 @@ public class ConfluenceClient implements ConfluenceGateway {
         return sendRequest("GET", uri, null);
     }
 
+    /** Lists historical versions of a page using Confluence's version endpoint. */
+    @Override
+    public String listPageVersions(String pageId, int start, int limit) throws IOException, InterruptedException {
+        validatePageId(pageId);
+        if (start < 0) {
+            throw new IllegalArgumentException("start must be zero or greater");
+        }
+        if (limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("limit must be between 1 and 100");
+        }
+        URI uri = URI.create(config.baseUrl() + "/rest/api/content/" + pageId
+                + "/version?start=" + start + "&limit=" + limit);
+        return sendRequest("GET", uri, null);
+    }
+
     /** Reads a specific historical page version without relying on the current page representation. */
     @Override
     public String getPageVersion(String pageId, int version) throws IOException, InterruptedException {

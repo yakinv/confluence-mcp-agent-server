@@ -66,6 +66,22 @@ class ConfluenceClientTest {
     }
 
     @Test
+    void listsHistoricalPageVersionsWithPagination() {
+        assertThrows(ConfluenceApiException.class, () -> client().listPageVersions("123", 25, 10));
+        assertEquals("GET", lastMethod.get());
+        assertEquals("/rest/api/content/123/version?start=25&limit=10", lastPath.get());
+    }
+
+    @Test
+    void rejectsInvalidVersionListArgumentsBeforeHttpCall() {
+        ConfluenceClient client = client();
+        assertThrows(IllegalArgumentException.class, () -> client.listPageVersions("bad/id", 0, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listPageVersions("123", -1, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listPageVersions("123", 0, 101));
+        assertNull(lastPath.get());
+    }
+
+    @Test
     void readsExactHistoricalPageVersion() {
         assertThrows(ConfluenceApiException.class, () -> client().getPageVersion("123", 7));
         assertEquals("GET", lastMethod.get());

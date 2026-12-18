@@ -7,6 +7,11 @@ public interface ConfluenceGateway {
     String getPage(String pageId)
             throws IOException, InterruptedException;
 
+    /** Lists a page of historical version metadata for a Confluence page. */
+    default String listPageVersions(String pageId, int start, int limit) throws IOException, InterruptedException {
+        throw new UnsupportedOperationException("Page version listing is not supported by this gateway");
+    }
+
     /** Reads an exact historical page version (Confluence status=historical). */
     default String getPageVersion(String pageId, int version) throws IOException, InterruptedException {
         throw new UnsupportedOperationException("Historical page reads are not supported by this gateway");
