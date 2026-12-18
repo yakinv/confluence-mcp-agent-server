@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Creates temporary update copies and applies approved content to the permanent published page. */
+/** Creates temporary update copies and applies draft content to the permanent published page. */
 public final class DocumentUpdateService {
     private static final String DOCUMENT_PROPERTY = DocumentCreationService.DOCUMENT_PROPERTY;
     private static final String HISTORY_PROPERTY = DocumentCreationService.HISTORY_PROPERTY;
@@ -78,31 +78,31 @@ public final class DocumentUpdateService {
         if (hasPending(sourceDoc.value())) return fail("PENDING_OPERATION_EXISTS", sourcePageId, null,
                 "The source document has an unfinished operation");
 
-        // Reconcile version-only changes (for example a manual parent move) without
-        // accepting untracked title/body edits on the published page.
+        // A manual Confluence edit made before this update is the new baseline.
+        // Reconcile the metadata version with the actual page using CAS, then
+        // re-read the page to ensure it did not change during reconciliation.
         int metadataVersion = sourceDoc.value().path("currentPageVersion").asInt(0);
         if (metadataVersion != sourceVersion) {
-            JsonNode lastManagedContent = readPage(sourcePageId, true, metadataVersion);
-            if (pageVersion(lastManagedContent) != metadataVersion)
-                return fail("HISTORICAL_VERSION_MISMATCH", sourcePageId, null,
-                        "Confluence did not return the exact historical version recorded in ai-document");
-            String managedTitle = lastManagedContent.path("title").asText("");
-            String managedBody = lastManagedContent.path("body").path("storage").path("value").asText(null);
-            if (!title.equals(managedTitle) || !java.util.Objects.equals(body, managedBody)) {
-                return fail("SOURCE_CONTENT_CHANGED", sourcePageId, null,
-                        "The published page content differs from the last version recorded in ai-document; review the direct Confluence edit before creating an update copy");
-            }
             ObjectNode reconciled = (ObjectNode) sourceDoc.value().deepCopy();
             reconciled.put("currentPageVersion", sourceVersion);
             reconciled.put("updatedAt", Instant.now().toString());
-            sourceDoc = properties.update(sourcePageId, sourceDoc, reconciled);
-            JsonNode reread = readPage(sourcePageId, false, 0);
-            if (pageVersion(reread) != sourceVersion
-                    || !title.equals(reread.path("title").asText("") )
-                    || !java.util.Objects.equals(body, reread.path("body").path("storage").path("value").asText(null))) {
-                return fail("SOURCE_VERSION_CONFLICT", sourcePageId, null,
-                        "The source page changed while reconciling its version after a Confluence-only operation");
+            try {
+                sourceDoc = properties.update(sourcePageId, sourceDoc, reconciled);
+            } catch (ConfluenceApiException e) {
+                if (e.statusCode() == 409) return fail("SOURCE_METADATA_CONFLICT", sourcePageId, null,
+                        "The source metadata changed concurrently; no working copy was created");
+                throw e;
             }
+        }
+        // Always re-read immediately before capturing the immutable baseline. This
+        // catches edits racing with metadata reconciliation and avoids copying a
+        // stale title/body snapshot.
+        JsonNode latestSource = readPage(sourcePageId, false, 0);
+        if (pageVersion(latestSource) != sourceVersion
+                || !title.equals(latestSource.path("title").asText(""))
+                || !java.util.Objects.equals(body, latestSource.path("body").path("storage").path("value").asText(null))) {
+            return fail("SOURCE_VERSION_CONFLICT", sourcePageId, null,
+                    "The source page changed while preparing the update baseline; no working copy was created");
         }
         ContentPropertyRecord sourceHistory = properties.get(sourcePageId, HISTORY_PROPERTY);
         StatusHistoryValidator.validate(sourceHistory.value(), "published");
@@ -192,7 +192,7 @@ public final class DocumentUpdateService {
                         "change_summary", changeSummary.trim(), "drafts_parent_page_id", draftsParentId));
     }
 
-    /** Applies an approved working copy to its original page, verifies it, then trashes the copy. */
+    /** Applies a draft working copy to its original page, verifies it, then trashes the copy. */
     public DocumentUpdateResult publishDocumentUpdate(String workingPageId, UserConfirmationProvider provider)
             throws IOException, InterruptedException {
         if (!isPageId(workingPageId)) return result(false, "INVALID_ARGUMENT", null, workingPageId,
@@ -206,9 +206,9 @@ public final class DocumentUpdateService {
             return result(false, e.code, e.sourceId, workingPageId, null, e.updateId, null,
                     false, false, e.getMessage(), false, Map.of());
         }
-        if (!"approved".equals(working.status)) return result(false, "INVALID_STATUS", working.sourceId,
+        if (!"draft".equals(working.status)) return result(false, "INVALID_STATUS", working.sourceId,
                 workingPageId, working.pageVersion, working.updateId, null, false, false,
-                "Working copy must be approved before it can be applied", false, Map.of());
+                "Working copy must be in draft status before it can be applied", false, Map.of());
         if (hasPending(working.doc.value())) return result(false, "PENDING_OPERATION_EXISTS", working.sourceId,
                 workingPageId, working.pageVersion, working.updateId, null, false, false,
                 "Working copy has an unfinished operation", false, Map.of());
@@ -261,7 +261,7 @@ public final class DocumentUpdateService {
                 || !confirmedWorking.title.equals(working.title)
                 || !java.util.Objects.equals(confirmedWorking.body, working.body)
                 || !confirmedWorking.changeSummary.equals(working.changeSummary);
-        if (conflict != null || workingChanged || !"approved".equals(working.status)
+        if (conflict != null || workingChanged || !"draft".equals(working.status)
                 || hasPending(working.doc.value()) || !working.spaceKey.equals(source.spaceKey)) {
             return result(false, "STATE_CHANGED_AFTER_CONFIRMATION", source.id, workingPageId, source.version,
                     working.updateId, "CONFIRMED", false, false,
@@ -383,8 +383,8 @@ public final class DocumentUpdateService {
                     false, Map.of("operation_id", operationId, "event_id", eventId));
             ObjectNode finalDoc = (ObjectNode) currentDoc.value().deepCopy();
             finalDoc.put("currentPageVersion", nextVersion);
-            finalDoc.put("approvedPageVersion", nextVersion);
-            finalDoc.put("approvedAt", now);
+            finalDoc.remove("approvedPageVersion");
+            finalDoc.remove("approvedAt");
             finalDoc.put("updatedAt", now);
             finalDoc.remove("pendingUpdate");
             properties.update(source.id, currentDoc, finalDoc);

@@ -58,12 +58,12 @@ class ElicitationConcurrencyTest {
 
     private static ConfirmationRequest request() {
         return new ConfirmationRequest(
-                "update_document_status",
+                "publish_document",
                 "123",
                 "Тестовая страница",
                 "SPACE",
-                "review",
-                "approved",
+                "draft",
+                "published",
                 "Причина перехода",
                 5,
                 new PublicationTarget("TARGET", "456"),

@@ -16,7 +16,7 @@
 ```
 src/
 ├── main/java/org/example/
-│   ├── ConfluenceMcpServer.java   # Точка входа, регистрация 13 MCP-инструментов
+│   ├── ConfluenceMcpServer.java   # Точка входа, регистрация MCP-инструментов
 │   ├── ConfluenceClient.java      # HTTP-клиент Confluence REST API
 │   ├── ConfluenceApiException.java
 │   ├── config/
@@ -26,11 +26,13 @@ src/
 │   └── service/
 │       ├── PageService.java       # Логика create_page / update_page
 │       ├── DocumentCreationService.java # Управляемые документы и метаданные
-│       ├── DocumentStatusService.java   # Переходы статусов
 │       ├── DocumentUpdateService.java   # Рабочие копии и обновление опубликованных документов
+│       ├── DraftVersionSyncService.java # Синхронизация после ручных правок черновика
+│       ├── DraftDiscardService.java     # Подтверждаемая отмена черновика
+│       ├── PublicationService.java      # Публикация черновика
 │       ├── DocumentMetadataValidator.java
 │       ├── StatusHistoryValidator.java
-│       └── TemplateService.java   # Логика шаблонов
+│       └── TemplateService.java         # Логика шаблонов
 ├── main/resources/
 │   └── simplelogger.properties    # Конфигурация slf4j-simple (stderr)
 ├── test/java/org/example/         # Unit- и интеграционные тесты
@@ -120,7 +122,7 @@ mvn test
 
 ## Использование MCP сервера
 
-Сервер предоставляет тринадцать инструментов:
+Сервер предоставляет четырнадцать инструментов:
 - `search_pages` - поиск страниц по тексту
 - `list_pages` - постраничный список страниц пространства
 - `get_page` - получение конкретной страницы по ID
@@ -129,10 +131,11 @@ mvn test
 - `create_page` - создание черновика под `CONFLUENCE_DRAFTS_PARENT_ID` (поддерживает `dry_run`)
 - `create_document` - создание управляемого ИИ-документа по шаблону
 - `update_page` - обновление существующей страницы (автоматически инкрементирует версию, поддерживает `dry_run`)
-- `update_document_status` - переход статуса управляемого документа с Elicitation
-- `publish_document` - первоначальная публикация одобренного документа
+- `sync_document_draft` - синхронизация версии после ручных правок черновика
+- `publish_document` - публикация черновика с Elicitation
 - `create_document_update` - создание временной копии опубликованного документа для обновления
-- `publish_document_update` - применение утверждённого обновления к основной странице с Elicitation
+- `publish_document_update` - применение рабочей копии в статусе draft к основной странице с Elicitation
+- `discard_document_draft` - отмена черновика/рабочей копии с Elicitation
 - `get_document_metadata` - чтение метаданных с проверкой согласованности истории статусов
 
 ### Особенности использования MCP сервера

@@ -40,7 +40,7 @@ class DraftVersionSyncServiceTest {
         gw.addProperty("10", "ai-document", "{\"schemaVersion\":1,\"status\":\"draft\",\"currentPageVersion\":1,\"documentType\":\"spec\",\"templatePageId\":\"20\",\"templatePageVersion\":1,\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2026-01-01T00:00:00Z\"}");
         gw.addProperty("10", "ai-document-status-history", "{\"schemaVersion\":1,\"events\":[{\"eventId\":\"e1000000-0000-4000-8000-000000000001\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"fromStatus\":null,\"toStatus\":\"draft\",\"actorType\":\"ai\",\"pageVersion\":1}]}");
         gw.addProperty("10", "ai-document-update", "{\"schemaVersion\":1,\"updateId\":\"e1000000-0000-4000-8000-000000000002\",\"sourcePageId\":\"30\",\"sourcePageVersion\":5,\"sourceTitle\":\"Published source\",\"sourceContentSha256\":\"" + sha256("<p>original</p>") + "\",\"changeSummary\":\"change\"}");
-        gw.addProperty("30", "ai-document", "{\"schemaVersion\":1,\"status\":\"published\",\"currentPageVersion\":5,\"approvedPageVersion\":5,\"approvedAt\":\"2026-01-01T00:00:00Z\",\"publishedAt\":\"2026-01-01T00:00:00Z\",\"documentType\":\"spec\",\"templatePageId\":\"20\",\"templatePageVersion\":1,\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2026-01-01T00:00:00Z\"}");
+        gw.addProperty("30", "ai-document", "{\"schemaVersion\":1,\"status\":\"published\",\"currentPageVersion\":5,\"publishedAt\":\"2026-01-01T00:00:00Z\",\"documentType\":\"spec\",\"templatePageId\":\"20\",\"templatePageVersion\":1,\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2026-01-01T00:00:00Z\"}");
         gw.addProperty("30", "ai-document-status-history", "{\"schemaVersion\":1,\"events\":[{\"eventId\":\"e1000000-0000-4000-8000-000000000003\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"fromStatus\":\"approved\",\"toStatus\":\"published\",\"actorType\":\"ai\",\"pageVersion\":5}]}");
 
         var result = new DraftVersionSyncService(gw).sync("10");
@@ -51,10 +51,10 @@ class DraftVersionSyncServiceTest {
     }
 
     @Test
-    void refusesToSynchronizeReviewDocument() throws Exception {
+    void refusesToSynchronizePublishedDocument() throws Exception {
         FakeGateway gw = new FakeGateway();
         gw.addPage("10", "In review", "<p>content</p>", 2, "SPC");
-        gw.addProperty("10", "ai-document", "{\"schemaVersion\":1,\"status\":\"review\",\"currentPageVersion\":1,\"documentType\":\"spec\",\"templatePageId\":\"20\",\"templatePageVersion\":1,\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2026-01-01T00:00:00Z\"}");
+        gw.addProperty("10", "ai-document", "{\"schemaVersion\":1,\"status\":\"published\",\"currentPageVersion\":1,\"publishedAt\":\"2026-01-01T00:00:00Z\",\"documentType\":\"spec\",\"templatePageId\":\"20\",\"templatePageVersion\":1,\"createdAt\":\"2026-01-01T00:00:00Z\",\"updatedAt\":\"2026-01-01T00:00:00Z\"}");
         var result = new DraftVersionSyncService(gw).sync("10");
         assertFalse(result.success());
         assertEquals("INVALID_STATUS", result.code());

@@ -12,6 +12,10 @@ import java.util.UUID;
 public final class StatusHistoryValidator {
 
     private static final Set<String> ACTOR_TYPES = Set.of("ai", "user-confirmed");
+    // Old values remain readable in append-only audit history; current ai-document
+    // metadata itself accepts only draft/published.
+    private static final Set<String> HISTORICAL_STATUSES = Set.of(
+            "draft", "review", "approved", "published", "rejected");
 
     private StatusHistoryValidator() { }
 
@@ -61,11 +65,11 @@ public final class StatusHistoryValidator {
 
             JsonNode fromStatus = event.get("fromStatus");
             if (fromStatus != null && !fromStatus.isNull()
-                    && (!fromStatus.isTextual() || !DocumentMetadataValidator.KNOWN_STATUSES.contains(fromStatus.textValue()))) {
+                    && (!fromStatus.isTextual() || !HISTORICAL_STATUSES.contains(fromStatus.textValue()))) {
                 throw new IOException("Invalid status history: fromStatus at index " + i + " is invalid");
             }
             String toStatus = requiredText(event, "toStatus", i);
-            if (!DocumentMetadataValidator.KNOWN_STATUSES.contains(toStatus)) {
+            if (!HISTORICAL_STATUSES.contains(toStatus)) {
                 throw new IOException("Invalid status history: toStatus at index " + i + " is unknown");
             }
             String actorType = requiredText(event, "actorType", i);

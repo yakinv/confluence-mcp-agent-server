@@ -23,8 +23,6 @@ public final class DocumentCreationService {
     public static final String TEMPLATE_PROPERTY = "ai-document-template";
     private static final Pattern TEMPLATE_TYPE = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
 
-    private static final Set<String> KNOWN_STATUSES = Set.of("draft", "review", "approved", "published", "rejected");
-
     private final ConfluenceGateway client;
     private final ContentPropertyService properties;
     private final ObjectMapper mapper;

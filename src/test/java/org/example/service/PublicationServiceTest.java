@@ -54,7 +54,7 @@ class PublicationServiceTest {
     @Test
     void corruptedMetadataIsRejected() throws Exception {
         FakeGateway gw = new FakeGateway();
-        gw.documentValue = "{\"schemaVersion\":1,\"status\":\"approved\",\"currentPageVersion\":5}";
+        gw.documentValue = "{\"schemaVersion\":1,\"status\":\"unknown\",\"currentPageVersion\":5}";
 
         PublishDocumentResult result = service(gw).publishDocument(PAGE_ID, SPACE, TARGET_ID,
                 new FakeProvider(ConfirmationOutcome.CONFIRMED));
@@ -81,9 +81,9 @@ class PublicationServiceTest {
     }
 
     @Test
-    void statusNotApprovedIsRejected() throws Exception {
+    void publishedDocumentIsRejected() throws Exception {
         FakeGateway gw = new FakeGateway();
-        gw.documentValue = docWithStatus("review");
+        gw.documentValue = docWithStatus("published");
 
         PublishDocumentResult result = service(gw).publishDocument(PAGE_ID, SPACE, TARGET_ID,
                 new FakeProvider(ConfirmationOutcome.CONFIRMED));
@@ -97,12 +97,12 @@ class PublicationServiceTest {
     @Test
     void pendingStatusEventIsRejected() throws Exception {
         FakeGateway gw = new FakeGateway();
-        gw.documentValue = approvedDoc()
+        gw.documentValue = draftDoc()
                 .replace("\"updatedAt\":\"2026-01-01T00:00:00Z\"",
                         "\"updatedAt\":\"2026-01-01T00:00:00Z\","
                                 + "\"pendingStatusEvent\":{\"eventId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\","
-                                + "\"timestamp\":\"2026-01-01T00:00:00Z\",\"fromStatus\":\"review\","
-                                + "\"toStatus\":\"approved\",\"actorType\":\"user-confirmed\",\"pageVersion\":5}");
+                                + "\"timestamp\":\"2026-01-01T00:00:00Z\",\"fromStatus\":\"draft\","
+                                + "\"toStatus\":\"draft\",\"actorType\":\"user-confirmed\",\"pageVersion\":5}");
 
         PublishDocumentResult result = service(gw).publishDocument(PAGE_ID, SPACE, TARGET_ID,
                 new FakeProvider(ConfirmationOutcome.CONFIRMED));
@@ -116,7 +116,7 @@ class PublicationServiceTest {
     @Test
     void pendingPublicationIsRejected() throws Exception {
         FakeGateway gw = new FakeGateway();
-        gw.documentValue = approvedDoc()
+        gw.documentValue = draftDoc()
                 .replace("\"updatedAt\":\"2026-01-01T00:00:00Z\"",
                         "\"updatedAt\":\"2026-01-01T00:00:00Z\","
                                 + "\"pendingPublication\":{\"operationId\":\"other-op\"}");
@@ -242,7 +242,7 @@ class PublicationServiceTest {
 
         assertTrue(result.success());
         assertEquals("OK", result.code());
-        assertEquals("approved", result.from_status());
+        assertEquals("draft", result.from_status());
         assertEquals("published", result.to_status());
         assertEquals(6, result.page_version(), "version must be original + 1");
         assertNotNull(result.operation_id());
@@ -326,7 +326,7 @@ class PublicationServiceTest {
     void statusChangedDuringElicitationStops() throws Exception {
         FakeGateway gw = new FakeGateway();
         gw.changeStateAfterConfirmation = true;
-        gw.changedDocumentValue = docWithStatus("review");
+        gw.changedDocumentValue = docWithStatus("published");
 
         PublishDocumentResult result = service(gw).publishDocument(PAGE_ID, SPACE, TARGET_ID,
                 new FakeProvider(ConfirmationOutcome.CONFIRMED));
@@ -341,7 +341,7 @@ class PublicationServiceTest {
     void foreignPendingMarkerDuringElicitationStops() throws Exception {
         FakeGateway gw = new FakeGateway();
         gw.changeStateAfterConfirmation = true;
-        gw.changedDocumentValue = approvedDoc()
+        gw.changedDocumentValue = draftDoc()
                 .replace("\"updatedAt\":\"2026-01-01T00:00:00Z\"",
                         "\"updatedAt\":\"2026-01-01T00:00:00Z\","
                                 + "\"pendingPublication\":{\"operationId\":\"other-op\"}");
@@ -777,25 +777,22 @@ class PublicationServiceTest {
         return new PublicationService(gw, List.of(new PublishTarget(SPACE, TARGET_ID)));
     }
 
-    private static String approvedDoc() {
-        return "{\"schemaVersion\":1,\"status\":\"approved\",\"currentPageVersion\":5,"
-                + "\"documentType\":\"function-description\",\"templatePageId\":\"123\","
-                + "\"templatePageVersion\":1,\"createdAt\":\"2026-01-01T00:00:00Z\","
-                + "\"updatedAt\":\"2026-01-01T00:00:00Z\","
-                + "\"approvedPageVersion\":5,\"approvedAt\":\"2026-01-01T00:00:00Z\"}";
-    }
-
-    private static String docWithStatus(String status) {
-        if ("approved".equals(status)) {
-            return approvedDoc();
-        }
-        return "{\"schemaVersion\":1,\"status\":\"" + status + "\",\"currentPageVersion\":5,"
+    private static String draftDoc() {
+        return "{\"schemaVersion\":1,\"status\":\"draft\",\"currentPageVersion\":5,"
                 + "\"documentType\":\"function-description\",\"templatePageId\":\"123\","
                 + "\"templatePageVersion\":1,\"createdAt\":\"2026-01-01T00:00:00Z\","
                 + "\"updatedAt\":\"2026-01-01T00:00:00Z\"}";
     }
 
-    private static String approvedHistory() {
+    private static String docWithStatus(String status) {
+        return "{\"schemaVersion\":1,\"status\":\"" + status + "\",\"currentPageVersion\":5,"
+                + "\"documentType\":\"function-description\",\"templatePageId\":\"123\","
+                + "\"templatePageVersion\":1,\"createdAt\":\"2026-01-01T00:00:00Z\","
+                + "\"updatedAt\":\"2026-01-01T00:00:00Z\""
+                + ("published".equals(status) ? ",\"publishedAt\":\"2026-01-01T00:00:00Z\"" : "") + "}";
+    }
+
+    private static String draftHistory() {
         return "{\"schemaVersion\":1,\"events\":["
                 + "{\"eventId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\","
                 + "\"timestamp\":\"2026-01-01T00:00:00Z\",\"fromStatus\":null,"
@@ -805,7 +802,7 @@ class PublicationServiceTest {
                 + "\"toStatus\":\"review\",\"actorType\":\"ai\",\"pageVersion\":3},"
                 + "{\"eventId\":\"cccccccc-dddd-eeee-ffff-000000000000\","
                 + "\"timestamp\":\"2026-01-03T00:00:00Z\",\"fromStatus\":\"review\","
-                + "\"toStatus\":\"approved\",\"actorType\":\"user-confirmed\",\"pageVersion\":5}]}";
+                + "\"toStatus\":\"draft\",\"actorType\":\"user-confirmed\",\"pageVersion\":5}]}";
     }
 
     private static String attachment(String id, String title, int version) {
@@ -852,13 +849,13 @@ class PublicationServiceTest {
         final Map<String, List<String>> children = new HashMap<>();
 
         // ai-document
-        String documentValue = approvedDoc();
+        String documentValue = draftDoc();
         int documentVersion = 1;
         boolean documentNotFound = false;
 
         // history
         boolean historyExists = true;
-        String historyValue = approvedHistory();
+        String historyValue = draftHistory();
         int historyVersion = 1;
 
         // attachments

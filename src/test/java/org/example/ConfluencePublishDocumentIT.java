@@ -10,10 +10,8 @@ import org.example.confirmation.UserConfirmationProvider;
 import org.example.model.ContentPropertyRecord;
 import org.example.model.CreateDocumentResult;
 import org.example.model.PublishDocumentResult;
-import org.example.model.UpdateDocumentStatusResult;
 import org.example.service.ContentPropertyService;
 import org.example.service.DocumentCreationService;
-import org.example.service.DocumentStatusService;
 import org.example.service.PublicationService;
 import org.example.service.TemplateService;
 import org.junit.jupiter.api.Test;
@@ -44,8 +42,8 @@ import static org.junit.jupiter.api.Assertions.*;
  *   <li>the target parent is a fresh top-level page created by the test;</li>
  *   <li>the test never moves, edits or deletes pre-existing user documents; it only
  *       publishes documents it created itself;</li>
- *   <li>created objects are intentionally retained for manual inspection (their IDs are
- *       printed), because the test cannot prove ownership of any other object.</li>
+ *   <li>test-created pages are deleted after all assertions pass; on failure they are
+ *       retained for diagnosis. No pre-existing page is modified or deleted.</li>
  * </ul>
  *
  * <p>The test is disabled unless {@code CONFLUENCE_INTEGRATION_TEST=true}.
@@ -57,10 +55,10 @@ class ConfluencePublishDocumentIT {
     /** Upper bound on paginated pages to scan, guarding against runaway pagination. */
     private static final int MAX_PAGES = 1000;
 
-    // --- 1: full happy path — publish an approved document to an allowed target ---
+    // --- 1: full happy path — publish a draft document to an allowed target ---
 
     @Test
-    void publishesApprovedDocumentToAllowedTarget() throws Exception {
+    void publishesDraftDocumentToAllowedTarget() throws Exception {
         String spaceKey = requiredEnv("CONFLUENCE_TEST_SPACE_KEY");
         String catalogRootId = requiredEnv("CONFLUENCE_TEST_TEMPLATES_ROOT_ID");
         String draftsParentId = requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID");
@@ -69,7 +67,6 @@ class ConfluencePublishDocumentIT {
         requireIsolatedTestRoots(client, spaceKey, catalogRootId, draftsParentId);
         TemplateService templates = new TemplateService(client);
         DocumentCreationService documents = new DocumentCreationService(client, draftsParentId);
-        DocumentStatusService statusService = new DocumentStatusService(client);
         ContentPropertyService properties = new ContentPropertyService(client);
 
         String suffix = UUID.randomUUID().toString();
@@ -77,9 +74,9 @@ class ConfluencePublishDocumentIT {
         // 2: a separate target parent page (fresh, top-level, in the test space).
         String targetParentId = createTargetParent(client, spaceKey, suffix);
 
-        // 3 & 4: a managed document with status approved, its Content Properties and
+        // 3 & 4: a managed document with status draft, its Content Properties and
         // a valid status history (created through the real services).
-        String pageId = createApprovedDocument(client, templates, documents, statusService,
+        String pageId = createDraftDocument(client, templates, documents,
                 catalogRootId, draftsParentId, suffix);
 
         // 5: verify the original location via /child/page (not ancestors).
@@ -102,7 +99,7 @@ class ConfluencePublishDocumentIT {
         // 7: success=true, code=OK.
         assertTrue(result.success(), "publish must succeed: " + result.code() + " / " + result.error_message());
         assertEquals("OK", result.code());
-        assertEquals("approved", result.from_status());
+        assertEquals("draft", result.from_status());
         assertEquals("published", result.to_status());
         assertEquals(pageId, result.page_id());
         assertEquals(targetParentId, result.target_parent_page_id());
@@ -130,7 +127,7 @@ class ConfluencePublishDocumentIT {
         JsonNode events = historyAfter.value().path("events");
         assertTrue(events.isArray() && !events.isEmpty(), "The status history must not be empty");
         JsonNode lastEvent = events.get(events.size() - 1);
-        assertEquals("approved", lastEvent.path("fromStatus").asText());
+        assertEquals("draft", lastEvent.path("fromStatus").asText());
         assertEquals("published", lastEvent.path("toStatus").asText());
         assertEquals("user-confirmed", lastEvent.path("actorType").asText());
         assertEquals(result.event_id(), lastEvent.path("eventId").asText(),
@@ -157,9 +154,8 @@ class ConfluencePublishDocumentIT {
         assertTrue(metadata.path("history_consistent").asBoolean(),
                 "After publication the status history must be reported as consistent");
 
-        System.out.println("[integration] Publish IT left published document " + pageId
-                + " under target parent " + targetParentId + " (space " + spaceKey
-                + ") for manual inspection.");
+        deleteAndVerify(client, pageId);
+        deleteAndVerify(client, targetParentId);
     }
 
     // --- 2: unknown target page — rejected before any write ---
@@ -174,11 +170,10 @@ class ConfluencePublishDocumentIT {
         requireIsolatedTestRoots(client, spaceKey, catalogRootId, draftsParentId);
         TemplateService templates = new TemplateService(client);
         DocumentCreationService documents = new DocumentCreationService(client, draftsParentId);
-        DocumentStatusService statusService = new DocumentStatusService(client);
         ContentPropertyService properties = new ContentPropertyService(client);
 
         String suffix = UUID.randomUUID().toString();
-        String pageId = createApprovedDocument(client, templates, documents, statusService,
+        String pageId = createDraftDocument(client, templates, documents,
                 catalogRootId, draftsParentId, suffix);
 
         // A target that is allowed by the allowlist but does not exist in Confluence.
@@ -193,14 +188,13 @@ class ConfluencePublishDocumentIT {
 
         // No writes: the document is unchanged and still under the source parent.
         ContentPropertyRecord doc = properties.get(pageId, DocumentCreationService.DOCUMENT_PROPERTY);
-        assertEquals("approved", doc.value().path("status").asText());
+        assertEquals("draft", doc.value().path("status").asText());
         assertFalse(doc.value().has("pendingPublication"),
                 "A rejected publication must not leave a pending marker");
         assertEquals(ChildCheck.FOUND, isDirectChild(client, draftsParentId, pageId),
                 "A rejected publication must not move the document");
 
-        System.out.println("[integration] Publish IT (unknown target) left document " + pageId
-                + " (space " + spaceKey + ") for manual inspection.");
+        deleteAndVerify(client, pageId);
     }
 
     // --- 3: declined confirmation — rejected before any write ---
@@ -215,11 +209,10 @@ class ConfluencePublishDocumentIT {
         requireIsolatedTestRoots(client, spaceKey, catalogRootId, draftsParentId);
         TemplateService templates = new TemplateService(client);
         DocumentCreationService documents = new DocumentCreationService(client, draftsParentId);
-        DocumentStatusService statusService = new DocumentStatusService(client);
         ContentPropertyService properties = new ContentPropertyService(client);
 
         String suffix = UUID.randomUUID().toString();
-        String pageId = createApprovedDocument(client, templates, documents, statusService,
+        String pageId = createDraftDocument(client, templates, documents,
                 catalogRootId, draftsParentId, suffix);
         String targetParentId = createTargetParent(client, spaceKey, suffix);
 
@@ -234,7 +227,7 @@ class ConfluencePublishDocumentIT {
 
         // No writes: the document is unchanged and still under the source parent.
         ContentPropertyRecord doc = properties.get(pageId, DocumentCreationService.DOCUMENT_PROPERTY);
-        assertEquals("approved", doc.value().path("status").asText());
+        assertEquals("draft", doc.value().path("status").asText());
         assertFalse(doc.value().has("pendingPublication"),
                 "A declined publication must not leave a pending marker");
         assertEquals(ChildCheck.FOUND, isDirectChild(client, draftsParentId, pageId),
@@ -242,9 +235,8 @@ class ConfluencePublishDocumentIT {
         assertEquals(ChildCheck.NOT_FOUND, isDirectChild(client, targetParentId, pageId),
                 "A declined publication must not place the document under the target");
 
-        System.out.println("[integration] Publish IT (declined) left document " + pageId
-                + " and target parent " + targetParentId + " (space " + spaceKey
-                + ") for manual inspection.");
+        deleteAndVerify(client, pageId);
+        deleteAndVerify(client, targetParentId);
     }
 
     // --- 4: target not in the allowlist — rejected before any Confluence call ---
@@ -265,13 +257,21 @@ class ConfluencePublishDocumentIT {
 
     // --- helpers ---
 
+    private static void deleteAndVerify(ConfluenceClient client, String pageId) throws Exception {
+        client.deletePage(pageId);
+        try {
+            client.getPage(pageId);
+            fail("Test-created page remains readable after DELETE: " + pageId);
+        } catch (ConfluenceApiException e) {
+            if (e.statusCode() != 404) throw e;
+        }
+    }
+
     /**
-     * Creates a managed document under the test drafts parent and drives it to
-     * {@code approved} through the real status-transition service, producing a valid
-     * status history. Returns the created page ID.
+     * Creates a managed document in {@code draft} with its initial status history.
      */
-    private String createApprovedDocument(ConfluenceClient client, TemplateService templates,
-                                          DocumentCreationService documents, DocumentStatusService statusService,
+    private String createDraftDocument(ConfluenceClient client, TemplateService templates,
+                                          DocumentCreationService documents,
                                           String catalogRootId, String draftsParentId, String suffix)
             throws Exception {
         JsonNode template = selectActiveTemplate(client, templates, catalogRootId);
@@ -289,16 +289,6 @@ class ConfluencePublishDocumentIT {
         String pageId = created.page_id();
         assertTrue(pageId.matches("\\d+"), "create_document must return a numeric page_id");
         logCreatedObject(suffix, "managed document", pageId, created.space_key(), title);
-
-        UpdateDocumentStatusResult toReview =
-                statusService.updateDocumentStatus(pageId, "review", null, confirmingProvider());
-        assertTrue(toReview.success(), "draft->review failed: " + toReview.code()
-                + " / " + toReview.error_message());
-
-        UpdateDocumentStatusResult toApproved =
-                statusService.updateDocumentStatus(pageId, "approved", null, confirmingProvider());
-        assertTrue(toApproved.success(), "review->approved failed: " + toApproved.code()
-                + " / " + toApproved.error_message());
 
         return pageId;
     }

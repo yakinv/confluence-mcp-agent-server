@@ -11,11 +11,9 @@ import org.example.model.ContentPropertyRecord;
 import org.example.model.CreateDocumentResult;
 import org.example.model.DocumentUpdateResult;
 import org.example.model.PublishDocumentResult;
-import org.example.model.UpdateDocumentStatusResult;
 import org.example.service.ContentPropertyService;
 import org.example.service.DocumentCreationService;
 import org.example.service.DocumentMetadataValidator;
-import org.example.service.DocumentStatusService;
 import org.example.service.DocumentUpdateService;
 import org.example.service.PublicationService;
 import org.example.service.StatusHistoryValidator;
@@ -31,7 +29,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Live end-to-end test: create -> review -> approve -> publish -> create revision copy.
+ * Live end-to-end test: create -> publish -> create revision copy.
  * Created pages are moved to trash only after every assertion succeeds; on failure
  * they are retained for diagnosis and their IDs are printed.
  */
@@ -59,7 +57,6 @@ class ConfluenceCreateDocumentUpdateIT {
         TemplateService templates = new TemplateService(client);
         ContentPropertyService properties = new ContentPropertyService(client);
         DocumentCreationService creation = new DocumentCreationService(client, draftsParentId);
-        DocumentStatusService statuses = new DocumentStatusService(client);
         PublicationService publication = new PublicationService(
                 client, List.of(new PublishTarget(spaceKey, publishParentId)));
         DocumentUpdateService updates = new DocumentUpdateService(client, draftsParentId);
@@ -91,15 +88,6 @@ class ConfluenceCreateDocumentUpdateIT {
                     + " / " + created.error_message() + "; page_id=" + sourceId);
             assertNotNull(sourceId);
             assertTrue(sourceId.matches("\\d+"));
-
-            UpdateDocumentStatusResult review =
-                    statuses.updateDocumentStatus(sourceId, "review", null, confirmer);
-            assertTrue(review.success(), "draft -> review failed: " + review.code()
-                    + " / " + review.error_message());
-            UpdateDocumentStatusResult approved =
-                    statuses.updateDocumentStatus(sourceId, "approved", null, confirmer);
-            assertTrue(approved.success(), "review -> approved failed: " + approved.code()
-                    + " / " + approved.error_message());
 
             PublishDocumentResult published =
                     publication.publishDocument(sourceId, spaceKey, publishParentId, confirmer);

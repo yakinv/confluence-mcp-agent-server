@@ -55,8 +55,8 @@ class ConfirmationModelsTest {
 
     private ConfirmationRequest request(List<String> consequences, List<ConfirmationField> fields) {
         return new ConfirmationRequest(
-                "update_document_status", "123", "Тестовая страница", "SPACE",
-                "review", "approved", "reason", 5, null, consequences, fields);
+                "publish_document", "123", "Тестовая страница", "SPACE",
+                "draft", "published", null, 5, null, consequences, fields);
     }
 
     @Test
@@ -86,7 +86,7 @@ class ConfirmationModelsTest {
     void requestAllowsNullReasonAndVersion() {
         ConfirmationRequest request = new ConfirmationRequest(
                 "publish_document", "123", "Страница", "SPACE",
-                "approved", "published", null, null, null, null, null);
+                "draft", "published", null, null, null, null, null);
         assertNull(request.reason());
         assertNull(request.pageVersion());
         assertNull(request.publicationTarget());
@@ -128,7 +128,7 @@ class ConfirmationModelsTest {
         PublicationTarget target = new PublicationTarget("PUB", "456");
         ConfirmationRequest request = new ConfirmationRequest(
                 "publish_document", "123", "Страница", "SPACE",
-                "approved", "published", null, 5, target, null, null);
+                "draft", "published", null, 5, target, null, null);
         assertEquals(target, request.publicationTarget());
     }
 
@@ -281,7 +281,7 @@ class ConfirmationModelsTest {
                 ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
 
         ConfirmationResult result = provider.confirm(new ConfirmationRequest(
-                "update_document_status", "123", "t", "s", "review", "approved", null, 1, null, null, null));
+                "publish_document", "123", "t", "s", "draft", "published", null, 1, null, null, null));
         assertTrue(result.isConfirmed());
     }
 }

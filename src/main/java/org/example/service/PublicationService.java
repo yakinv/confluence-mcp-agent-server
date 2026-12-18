@@ -34,7 +34,7 @@ import java.util.UUID;
  * <ol>
  *   <li>validate the requested target against the configured allowlist;</li>
  *   <li>read the page and {@code ai-document}; check the preconditions
- *       (managed, valid metadata, status {@code approved}, no pending
+ *       (managed, valid metadata, status {@code draft}, no pending
  *       operation, valid history);</li>
  *   <li>verify the target page (exists, is a page, same space, not the page
  *       itself, not a descendant) using the real hierarchy via
@@ -144,9 +144,9 @@ public final class PublicationService {
             return fail(e.code(), pageId, spaceKey, parentPageId, null, null, e.getMessage(), false,
                     null, null, null, null, List.of());
         }
-        if (!"approved".equals(state.status())) {
+        if (!"draft".equals(state.status())) {
             return fail("INVALID_STATUS", pageId, spaceKey, parentPageId, state.pageVersion(), state.status(),
-                    "The document status must be 'approved' to publish, but it is '" + state.status() + "'",
+                    "The document status must be 'draft' to publish, but it is '" + state.status() + "'",
                     false, null, null, null, null, List.of());
         }
         if (state.hasPending()) {
@@ -350,6 +350,8 @@ public final class PublicationService {
             newDoc.put("publishedAt", now);
             newDoc.put("updatedAt", now);
             newDoc.put("currentPageVersion", newPageVersion);
+            newDoc.remove("approvedPageVersion");
+            newDoc.remove("approvedAt");
             JsonNode pendingNode = newDoc.get("pendingPublication");
             if (pendingNode instanceof ObjectNode po) {
                 po.put("stage", "finalizing");
@@ -373,7 +375,7 @@ public final class PublicationService {
         // 11b. CAS: append the history event (idempotent by eventId).
         ObjectNode event = buildHistoryEvent(eventId, now, newPageVersion);
         try {
-            appendHistoryEvent(pageId, event, eventId, "approved");
+            appendHistoryEvent(pageId, event, eventId, "draft");
             completedSteps.add(STEP_APPEND_HISTORY);
         } catch (ConfluenceApiException e) {
             // 2.4: after a successful move, any error (including 409) is PARTIAL_FAILURE
@@ -416,7 +418,7 @@ public final class PublicationService {
         }
 
         return new PublishDocumentResult(true, "OK", pageId, spaceKey, parentPageId,
-                newPageVersion, "approved", "published", operationId, eventId,
+                newPageVersion, "draft", "published", operationId, eventId,
                 confirmationOutcome, completedSteps, null, false, null);
     }
 
@@ -470,7 +472,7 @@ public final class PublicationService {
 
     /** Re-checks the preconditions against a freshly read state after CONFIRMED. */
     private boolean stillConsistent(DocumentState fresh, int originalPageVersion) {
-        if (!"approved".equals(fresh.status())) {
+        if (!"draft".equals(fresh.status())) {
             return false;
         }
         if (fresh.hasPending()) {
@@ -833,12 +835,12 @@ public final class PublicationService {
         } catch (IOException e) {
             return "The ai-document property is invalid after the move: " + e.getMessage();
         }
-        if (!"approved".equals(doc.value().path("status").asText())) {
+        if (!"draft".equals(doc.value().path("status").asText())) {
             return "The document status changed after the move";
         }
 
         try {
-            validateHistory(pageId, "approved");
+            validateHistory(pageId, "draft");
         } catch (ConfluenceApiException e) {
             if (e.statusCode() != 404) {
                 return "Could not read the status history after the move: " + e.getMessage();
@@ -916,14 +918,14 @@ public final class PublicationService {
         List<String> consequences = List.of(
                 "Документ будет опубликован: страница будет перемещена в пространство "
                         + spaceKey + " под родительскую страницу " + parentPageId + ".",
-                "Текущий статус документа: approved.",
+                "Текущий статус документа: draft.",
                 "После публикации статус станет published.");
         return new ConfirmationRequest(
                 OPERATION_TYPE,
                 state.pageId(),
                 title,
                 space,
-                "approved",
+                "draft",
                 "published",
                 null,
                 state.pageVersion(),
@@ -938,7 +940,7 @@ public final class PublicationService {
         ObjectNode pending = mapper.createObjectNode();
         pending.put("operationId", operationId);
         pending.put("eventId", eventId);
-        pending.put("originalStatus", "approved");
+        pending.put("originalStatus", "draft");
         pending.put("originalPageVersion", state.pageVersion());
         if (state.originalParentId() != null) {
             pending.put("originalParentId", state.originalParentId());
@@ -956,7 +958,7 @@ public final class PublicationService {
         ObjectNode event = mapper.createObjectNode();
         event.put("eventId", eventId);
         event.put("timestamp", now);
-        event.put("fromStatus", "approved");
+        event.put("fromStatus", "draft");
         event.put("toStatus", "published");
         event.put("actorType", "user-confirmed");
         event.put("pageVersion", pageVersion);
@@ -1103,7 +1105,7 @@ public final class PublicationService {
                                            String confirmationOutcome, List<String> completedSteps) {
         boolean retryable = completedSteps.isEmpty();
         return new PublishDocumentResult(false, "CONFLICT_409", pageId, spaceKey, parentPageId, version,
-                "approved", "published", operationId, eventId, confirmationOutcome, completedSteps,
+                "draft", "published", operationId, eventId, confirmationOutcome, completedSteps,
                 "Concurrent modification detected; the operation was stopped without automatic retry",
                 retryable, null);
     }
@@ -1113,7 +1115,7 @@ public final class PublicationService {
                                           String confirmationOutcome, List<String> completedSteps,
                                           String message) {
         return new PublishDocumentResult(false, "PARTIAL_FAILURE", pageId, spaceKey, parentPageId, version,
-                "approved", "published", operationId, eventId, confirmationOutcome, completedSteps,
+                "draft", "published", operationId, eventId, confirmationOutcome, completedSteps,
                 message + "; manual resolution required", false, null);
     }
 

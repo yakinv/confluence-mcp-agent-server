@@ -67,7 +67,7 @@ class DocumentUpdateServiceTest {
     }
 
     @Test
-    void refusesToCreateCopyWhenVersionMismatchIncludesUntrackedContentEdit() throws Exception {
+    void acceptsManualPublishedContentAsNewBaselineWhenCreatingCopy() throws Exception {
         FakeGateway gw = new FakeGateway();
         gw.addPage(SOURCE, "Edited outside workflow", "<p>unapproved</p>", 5, "20", "DOC");
         gw.addPage(DRAFTS, "Drafts", "<p>drafts</p>", 1, null, "DOC");
@@ -78,14 +78,15 @@ class DocumentUpdateServiceTest {
         ((ObjectNode) historical.path("version")).put("number", 4);
         gw.history.computeIfAbsent(SOURCE, k -> new HashMap<>()).put("4", historical);
         DocumentUpdateResult result = service(gw).createDocumentUpdate(SOURCE, "New requirement");
-        assertFalse(result.success());
-        assertEquals("SOURCE_CONTENT_CHANGED", result.code());
-        assertFalse(gw.pages.containsKey("200"));
-        assertEquals(4, gw.property(SOURCE, "ai-document").path("currentPageVersion").asInt());
+        assertTrue(result.success(), result.error_message());
+        assertEquals("OK", result.code());
+        assertTrue(gw.pages.containsKey("200"));
+        assertEquals(5, gw.property(SOURCE, "ai-document").path("currentPageVersion").asInt());
+        assertEquals("Edited outside workflow", gw.property("200", "ai-document-update").path("sourceTitle").asText());
     }
 
     @Test
-    void appliesApprovedCopyAfterParentOnlyMoveAndPreservesCurrentParent() throws Exception {
+    void appliesDraftCopyAfterParentOnlyMoveAndPreservesCurrentParent() throws Exception {
         FakeGateway gw = preparedGateway();
         // Simulate an ordinary Confluence move after working-copy creation: version changes, content does not.
         gw.moveParent(SOURCE, "30");
@@ -199,26 +200,12 @@ class DocumentUpdateServiceTest {
         gw.addPublishedMetadata(SOURCE, 5);
         DocumentUpdateResult created = service(gw).createDocumentUpdate(SOURCE, "Add a new capability");
         assertTrue(created.success(), created.error_message());
-        // Simulate the ordinary status workflow having reviewed and approved the copy.
-        ObjectNode doc = (ObjectNode) gw.property("200", "ai-document");
-        doc.put("status", "approved"); doc.put("approvedPageVersion", 1); doc.put("approvedAt", Instant.now().toString());
-        gw.replaceProperty("200", "ai-document", doc);
-        ObjectNode history = (ObjectNode) gw.property("200", "ai-document-status-history");
-        ObjectNode event = M.createObjectNode();
-        event.put("eventId", UUID.randomUUID().toString()); event.put("timestamp", Instant.now().toString());
-        event.put("fromStatus", "draft"); event.put("toStatus", "approved");
-        event.put("actorType", "user-confirmed"); event.put("pageVersion", 1);
-        history.withArray("events").add(event);
-        gw.replaceProperty("200", "ai-document-status-history", history);
+        // Simulate the agent/user editing the draft working copy in Confluence UI,
+        // followed by sync_document_draft updating currentPageVersion.
         gw.editWorkingCopy("200", "Updated specification", "<p>v2</p>");
         ObjectNode workingDoc = (ObjectNode) gw.property("200", "ai-document");
         workingDoc.put("currentPageVersion", 2);
-        workingDoc.put("approvedPageVersion", 2);
         gw.replaceProperty("200", "ai-document", workingDoc);
-        ObjectNode approvedHistory = (ObjectNode) gw.property("200", "ai-document-status-history");
-        ObjectNode approvedStatusEvent = (ObjectNode) approvedHistory.withArray("events").get(1);
-        approvedStatusEvent.put("pageVersion", 2);
-        gw.replaceProperty("200", "ai-document-status-history", approvedHistory);
         return gw;
     }
 
@@ -246,16 +233,16 @@ class DocumentUpdateServiceTest {
         void addPublishedMetadata(String id, int metadataVersion) throws Exception {
             ObjectNode doc = M.createObjectNode(); doc.put("schemaVersion", 1); doc.put("documentType", "feature-description");
             doc.put("status", "published"); doc.put("templatePageId", "10"); doc.put("templatePageVersion", 1);
-            doc.put("currentPageVersion", metadataVersion); doc.put("approvedPageVersion", metadataVersion);
-            doc.put("approvedAt", Instant.parse("2026-01-01T00:00:00Z").toString());
+            doc.put("currentPageVersion", metadataVersion);
             doc.put("publishedAt", Instant.parse("2026-01-02T00:00:00Z").toString());
             doc.put("createdAt", Instant.parse("2026-01-01T00:00:00Z").toString());
             doc.put("updatedAt", Instant.parse("2026-01-02T00:00:00Z").toString());
             putProperty(id, "ai-document", doc);
             ObjectNode hist = M.createObjectNode(); hist.put("schemaVersion", 1);
             var events = hist.putArray("events");
-            events.add(event("draft", "review", 1)); events.add(event("review", "approved", 2));
-            events.add(event("approved", "published", metadataVersion));
+            events.add(event(null, "draft", 1));
+            events.add(event("draft", "review", 2));
+            events.add(event("review", "published", metadataVersion));
             putProperty(id, "ai-document-status-history", hist);
         }
         ObjectNode event(String from, String to, int version) {

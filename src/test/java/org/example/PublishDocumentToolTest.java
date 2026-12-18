@@ -259,9 +259,9 @@ class PublishDocumentToolTest {
      */
     private static final class FakeGateway implements ConfluenceGateway {
         private final Map<String, List<String>> children = new HashMap<>();
-        private String documentValue = approvedDoc();
+        private String documentValue = draftDoc();
         private int documentVersion = 1;
-        private String historyValue = approvedHistory();
+        private String historyValue = draftHistory();
         private int historyVersion = 1;
         private int pageVersion = 5;
 
@@ -392,25 +392,18 @@ class PublishDocumentToolTest {
                     + "\",\"version\":{\"number\":" + version + "},\"value\":" + value + "}";
         }
 
-        private static String approvedDoc() {
-            return "{\"schemaVersion\":1,\"status\":\"approved\",\"currentPageVersion\":5,"
+        private static String draftDoc() {
+            return "{\"schemaVersion\":1,\"status\":\"draft\",\"currentPageVersion\":5,"
                     + "\"documentType\":\"function-description\",\"templatePageId\":\"123\","
                     + "\"templatePageVersion\":1,\"createdAt\":\"2026-01-01T00:00:00Z\","
-                    + "\"updatedAt\":\"2026-01-01T00:00:00Z\","
-                    + "\"approvedPageVersion\":5,\"approvedAt\":\"2026-01-01T00:00:00Z\"}";
+                    + "\"updatedAt\":\"2026-01-01T00:00:00Z\"}";
         }
 
-        private static String approvedHistory() {
+        private static String draftHistory() {
             return "{\"schemaVersion\":1,\"events\":["
                     + "{\"eventId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\","
                     + "\"timestamp\":\"2026-01-01T00:00:00Z\",\"fromStatus\":null,"
-                    + "\"toStatus\":\"draft\",\"actorType\":\"ai\",\"pageVersion\":1},"
-                    + "{\"eventId\":\"bbbbbbbb-cccc-dddd-eeee-ffffffffffff\","
-                    + "\"timestamp\":\"2026-01-02T00:00:00Z\",\"fromStatus\":\"draft\","
-                    + "\"toStatus\":\"review\",\"actorType\":\"ai\",\"pageVersion\":3},"
-                    + "{\"eventId\":\"cccccccc-dddd-eeee-ffff-000000000000\","
-                    + "\"timestamp\":\"2026-01-03T00:00:00Z\",\"fromStatus\":\"review\","
-                    + "\"toStatus\":\"approved\",\"actorType\":\"user-confirmed\",\"pageVersion\":5}]}";
+                    + "\"toStatus\":\"draft\",\"actorType\":\"ai\",\"pageVersion\":5}]}";
         }
     }
 }

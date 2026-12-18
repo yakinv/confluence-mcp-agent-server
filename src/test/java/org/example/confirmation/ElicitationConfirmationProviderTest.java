@@ -40,8 +40,8 @@ class ElicitationConfirmationProviderTest {
 
     private static ConfirmationRequest request() {
         return new ConfirmationRequest(
-                "update_document_status", "123", "Тестовая страница", "SPACE",
-                "review", "approved", "Причина перехода", 5,
+                "publish_document", "123", "Тестовая страница", "SPACE",
+                "draft", "published", null, 5,
                 new PublicationTarget("TARGET", "456"),
                 List.of("версия будет зафиксирована", "редактирование запрещено"),
                 List.of(new ConfirmationField("decision", "Подтвердить операцию?", "string", true,
@@ -276,14 +276,14 @@ class ElicitationConfirmationProviderTest {
         McpSchema.ElicitFormRequest elicitation = transport.lastRequest;
         assertNotNull(elicitation);
         String message = elicitation.message();
-        assertTrue(message.contains("update_document_status"));
+        assertTrue(message.contains("publish_document"));
         assertTrue(message.contains("Тестовая страница"));
         assertTrue(message.contains("123"));
         assertTrue(message.contains("SPACE"));
-        assertTrue(message.contains("review"));
-        assertTrue(message.contains("approved"));
+        assertTrue(message.contains("draft"));
+        assertTrue(message.contains("published"));
         assertTrue(message.contains("5"));
-        assertTrue(message.contains("Причина перехода"));
+        assertFalse(message.contains("Причина:"), "Publication confirmation does not require a separate reason");
         assertTrue(message.contains("TARGET"));
         assertTrue(message.contains("версия будет зафиксирована"));
 

@@ -9,7 +9,7 @@ import java.util.List;
  * dialog (design section 5.4); it is not a general permission for the
  * operation type.
  *
- * @param operationType  operation identifier, e.g. {@code update_document_status}
+ * @param operationType  operation identifier, e.g. {@code publish_document}
  * @param pageId         Confluence page ID
  * @param pageTitle      page title
  * @param spaceKey       page space key

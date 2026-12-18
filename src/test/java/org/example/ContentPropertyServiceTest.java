@@ -50,11 +50,11 @@ class ContentPropertyServiceTest {
     void updatesUsingExpectedPropertyIdAndNextVersion() throws Exception {
         TestClient client = new TestClient();
         client.updateResponse = propertyJson("321", "ai-document", 5,
-                "{\"schemaVersion\":1,\"status\":\"review\"}");
+                "{\"schemaVersion\":1,\"status\":\"draft\"}");
         ContentPropertyRecord expected = new ContentPropertyRecord(
                 "321", "ai-document", 4,
                 MAPPER.readTree("{\"schemaVersion\":1,\"status\":\"draft\"}"));
-        JsonNode newValue = MAPPER.readTree("{\"schemaVersion\":1,\"status\":\"review\"}");
+        JsonNode newValue = MAPPER.readTree("{\"schemaVersion\":1,\"status\":\"draft\"}");
 
         ContentPropertyRecord result = new ContentPropertyService(client).update("123", expected, newValue);
 
@@ -64,7 +64,7 @@ class ContentPropertyServiceTest {
         assertEquals("321", sent.path("id").asText());
         assertEquals("ai-document", sent.path("key").asText());
         assertEquals(5, sent.path("version").path("number").asInt());
-        assertEquals("review", sent.path("value").path("status").asText());
+        assertEquals("draft", sent.path("value").path("status").asText());
     }
 
     @Test

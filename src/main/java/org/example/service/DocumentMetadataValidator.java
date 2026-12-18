@@ -10,13 +10,13 @@ import java.util.regex.Pattern;
 /**
  * Shared validator for the {@code ai-document} Content Property contract (v1).
  *
- * <p>Both {@link DocumentCreationService} and {@link DocumentStatusService} use this
+ * <p>Both document lifecycle services use this
  * class so that the validation rules are defined in exactly one place.
  */
 public final class DocumentMetadataValidator {
 
     static final Pattern TEMPLATE_TYPE = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
-    static final Set<String> KNOWN_STATUSES = Set.of("draft", "review", "approved", "published", "rejected");
+    static final Set<String> KNOWN_STATUSES = Set.of("draft", "published");
     private static final Pattern CANONICAL_UUID =
             Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
@@ -61,24 +61,12 @@ public final class DocumentMetadataValidator {
             throw new IOException("Invalid document metadata: status '" + status.asText() + "' is not supported");
         }
 
-        if ("approved".equals(status.asText()) || "published".equals(status.asText())) {
-            int approvedPageVersionValue = requireIntInRange(metadata.get("approvedPageVersion"), "approvedPageVersion");
-            if (approvedPageVersionValue < 1) {
-                throw new IOException("Invalid document metadata: approvedPageVersion must be positive");
+        if ("published".equals(status.asText())) {
+            JsonNode publishedAt = metadata.get("publishedAt");
+            if (publishedAt == null || !publishedAt.isTextual()) {
+                throw new IOException("Invalid document metadata: publishedAt is missing or not a string");
             }
-            JsonNode approvedAt = metadata.get("approvedAt");
-            if (approvedAt == null || !approvedAt.isTextual()) {
-                throw new IOException("Invalid document metadata: approvedAt is missing or not a string");
-            }
-            requireValidInstant(approvedAt.asText(), "approvedAt");
-
-            if ("published".equals(status.asText())) {
-                JsonNode publishedAt = metadata.get("publishedAt");
-                if (publishedAt == null || !publishedAt.isTextual()) {
-                    throw new IOException("Invalid document metadata: publishedAt is missing or not a string");
-                }
-                requireValidInstant(publishedAt.asText(), "publishedAt");
-            }
+            requireValidInstant(publishedAt.asText(), "publishedAt");
         }
 
         JsonNode templatePageId = metadata.get("templatePageId");

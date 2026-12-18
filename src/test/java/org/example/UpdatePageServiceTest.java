@@ -28,7 +28,7 @@ class UpdatePageServiceTest {
     private volatile int putStatusCode = 200;
     private volatile String putResponseBody;
     private volatile boolean failPropertyPut;
-    private volatile boolean transitionToReviewDuringPagePut;
+    private volatile boolean transitionToPublishedDuringPagePut;
 
     private static final String DEFAULT_PUT_RESPONSE = """
             {"id":"123","title":"Changed title","space":{"key":"DEV"},"version":{"number":5},"_links":{"webui":"/display/DEV/Changed+title"}}
@@ -56,9 +56,9 @@ class UpdatePageServiceTest {
             } else if ("PUT".equals(exchange.getRequestMethod())) {
                 putCount.incrementAndGet();
                 putBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-                if (transitionToReviewDuringPagePut) {
-                    transitionToReviewDuringPagePut = false;
-                    documentProperty = propertyWithMetadata("review", 4, null).replace("\"number\":2", "\"number\":3");
+                if (transitionToPublishedDuringPagePut) {
+                    transitionToPublishedDuringPagePut = false;
+                    documentProperty = propertyWithMetadata("published", 4, "\"publishedAt\":\"2026-01-01T00:00:00Z\"" ).replace("\"number\":2", "\"number\":3");
                 }
                 byte[] bytes = (putResponseBody == null ? DEFAULT_PUT_RESPONSE : putResponseBody)
                         .getBytes(StandardCharsets.UTF_8);
@@ -182,7 +182,7 @@ class UpdatePageServiceTest {
 
     @Test
     void managedNonDraftCannotBeUpdated() throws Exception {
-        documentProperty = propertyWithMetadata("review", 4, null);
+        documentProperty = propertyWithMetadata("published", 4, "\"publishedAt\":\"2026-01-01T00:00:00Z\"" );
         assertThrows(IllegalStateException.class,
                 () -> service().updatePage("123", null, "<p>Blocked</p>", false));
         assertEquals(0, putCount.get());
@@ -252,7 +252,7 @@ class UpdatePageServiceTest {
     @Test
     void concurrentStatusTransitionDuringPagePutProducesPartialMetadataSyncFailure() throws Exception {
         documentProperty = propertyWithMetadata("draft", 4, null);
-        transitionToReviewDuringPagePut = true;
+        transitionToPublishedDuringPagePut = true;
 
         UpdatePageException error = assertThrows(UpdatePageException.class,
                 () -> service().updatePage("123", null, "<p>Concurrent update</p>", false));
@@ -261,7 +261,7 @@ class UpdatePageServiceTest {
         assertEquals(1, putCount.get(), "page body PUT already happened");
         assertEquals(1, propertyPutCount.get(), "stale metadata CAS was attempted once");
         var stored = new com.fasterxml.jackson.databind.ObjectMapper().readTree(documentProperty);
-        assertEquals("review", stored.path("value").path("status").asText(),
+        assertEquals("published", stored.path("value").path("status").asText(),
                 "the concurrent status transition must not be overwritten");
         assertEquals(4, stored.path("value").path("currentPageVersion").asInt(),
                 "metadata remains at the pre-update page version and requires manual reconciliation");
