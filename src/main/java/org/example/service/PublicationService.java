@@ -32,7 +32,7 @@ import java.util.UUID;
  *
  * <p>Protocol (design phase 3.2):
  * <ol>
- *   <li>validate the requested target against the configured allowlist;</li>
+ *   <li>resolve the single server-configured target and derive its space key;</li>
  *   <li>read the page and {@code ai-document}; check the preconditions
  *       (managed, valid metadata, status {@code draft}, no pending
  *       operation, valid history);</li>
@@ -81,16 +81,72 @@ public final class PublicationService {
     private final ContentPropertyService properties;
     private final ObjectMapper mapper;
     private final List<PublishTarget> publishTargets;
+    private final String configuredParentPageId;
 
     public PublicationService(ConfluenceGateway client, List<PublishTarget> publishTargets) {
-        this(client, publishTargets, new ObjectMapper());
+        this(client, publishTargets, null, new ObjectMapper());
+    }
+
+    /** Creates a publisher whose sole destination is resolved from this Confluence page. */
+    public PublicationService(ConfluenceGateway client, String configuredParentPageId) {
+        this(client, List.of(), configuredParentPageId, new ObjectMapper());
     }
 
     PublicationService(ConfluenceGateway client, List<PublishTarget> publishTargets, ObjectMapper mapper) {
+        this(client, publishTargets, null, mapper);
+    }
+
+    private PublicationService(ConfluenceGateway client, List<PublishTarget> publishTargets,
+                               String configuredParentPageId, ObjectMapper mapper) {
         this.client = client;
         this.properties = new ContentPropertyService(client, mapper);
         this.mapper = mapper;
         this.publishTargets = publishTargets == null ? List.of() : List.copyOf(publishTargets);
+        this.configuredParentPageId = configuredParentPageId == null || configuredParentPageId.isBlank()
+                ? null : configuredParentPageId.trim();
+    }
+
+    /** Publishes to the single configured parent; the target space is derived from that page. */
+    public PublishDocumentResult publishDocument(String pageId, UserConfirmationProvider provider)
+            throws IOException, InterruptedException {
+        if (configuredParentPageId == null) {
+            return fail("PUBLISH_TARGET_NOT_CONFIGURED", pageId, null, null, null, null,
+                    "Set CONFLUENCE_PUBLISH_PARENT_ID to the target parent page ID", false,
+                    null, null, null, null, List.of());
+        }
+        try {
+            JsonNode target = mapper.readTree(client.getPage(configuredParentPageId));
+            if (target == null || !target.isObject()) {
+                return fail("TARGET_PAGE_READ_FAILED", pageId, null, configuredParentPageId, null, null,
+                        "Confluence returned an invalid target page response", false,
+                        null, null, null, null, List.of());
+            }
+            if (!"page".equals(target.path("type").asText())) {
+                return fail("TARGET_NOT_A_PAGE", pageId, null, configuredParentPageId, null, null,
+                        "The configured publication target is not a Confluence page", false,
+                        null, null, null, null, List.of());
+            }
+            String spaceKey = target.path("space").path("key").asText("");
+            if (spaceKey.isBlank()) {
+                return fail("TARGET_SPACE_UNAVAILABLE", pageId, null, configuredParentPageId, null, null,
+                        "The configured target page does not expose its space key", false,
+                        null, null, null, null, List.of());
+            }
+            return publishDocumentInternal(pageId, spaceKey, configuredParentPageId, provider);
+        } catch (ConfluenceApiException e) {
+            if (e.statusCode() == 404 || e.statusCode() == 403) {
+                return fail("TARGET_PAGE_NOT_FOUND", pageId, null, configuredParentPageId, null, null,
+                        "The configured publication target page is unavailable", false,
+                        null, null, null, null, List.of());
+            }
+            throw e;
+        }
+    }
+
+    private PublishDocumentResult publishDocumentInternal(String pageId, String spaceKey,
+            String parentPageId, UserConfirmationProvider provider) throws IOException, InterruptedException {
+        if (provider == null) throw new IllegalArgumentException("Confirmation provider must not be null");
+        return publishDocumentCore(pageId, spaceKey, parentPageId, provider, true);
     }
 
     /**
@@ -98,13 +154,21 @@ public final class PublicationService {
      * target within the same space.
      *
      * @param pageId       Confluence page ID of the document
-     * @param spaceKey     target space key (must equal the document's space)
-     * @param parentPageId target parent page ID
+     * @param spaceKey     target space key (legacy test/compatibility entry point)
+     * @param parentPageId target parent page ID (legacy test/compatibility entry point)
      * @param provider     confirmation provider bound to the current exchange
      * @return a typed result with the outcome code and diagnostics; never null
      */
     public PublishDocumentResult publishDocument(
             String pageId, String spaceKey, String parentPageId, UserConfirmationProvider provider)
+            throws IOException, InterruptedException {
+        if (provider == null) throw new IllegalArgumentException("Confirmation provider must not be null");
+        return publishDocumentCore(pageId, spaceKey, parentPageId, provider, false);
+    }
+
+    private PublishDocumentResult publishDocumentCore(
+            String pageId, String spaceKey, String parentPageId, UserConfirmationProvider provider,
+            boolean configuredTarget)
             throws IOException, InterruptedException {
         if (provider == null) {
             throw new IllegalArgumentException("Confirmation provider must not be null");
@@ -122,18 +186,25 @@ public final class PublicationService {
                     "parent_page_id must not be blank", false, null, null, null, null, List.of());
         }
 
-        // 1. Publish targets configured and the requested pair allowed.
-        if (publishTargets.isEmpty()) {
-            return fail("PUBLISH_TARGETS_NOT_CONFIGURED", pageId, spaceKey, parentPageId, null, null,
-                    "No publication targets are configured (CONFLUENCE_PUBLISH_TARGETS)", false,
-                    null, null, null, null, List.of());
-        }
-        boolean allowed = publishTargets.stream()
-                .anyMatch(t -> t.spaceKey().equals(spaceKey) && t.parentPageId().equals(parentPageId));
-        if (!allowed) {
-            return fail("PUBLISH_TARGET_NOT_ALLOWED", pageId, spaceKey, parentPageId, null, null,
-                    "The requested publication target is not in the allowlist", false,
-                    null, null, null, null, List.of());
+        // 1. The configured mode has exactly one server-owned target. The legacy
+        // overload remains for unit-test compatibility; production uses configured mode.
+        if (configuredTarget) {
+            if (!parentPageId.equals(configuredParentPageId)) {
+                return fail("PUBLISH_TARGET_NOT_ALLOWED", pageId, spaceKey, parentPageId, null, null,
+                        "The target does not match the configured publication parent", false,
+                        null, null, null, null, List.of());
+            }
+        } else {
+            if (publishTargets.isEmpty()) {
+                return fail("PUBLISH_TARGETS_NOT_CONFIGURED", pageId, spaceKey, parentPageId, null, null,
+                        "No publication targets are configured", false, null, null, null, null, List.of());
+            }
+            boolean allowed = publishTargets.stream()
+                    .anyMatch(t -> t.spaceKey().equals(spaceKey) && t.parentPageId().equals(parentPageId));
+            if (!allowed) {
+                return fail("PUBLISH_TARGET_NOT_ALLOWED", pageId, spaceKey, parentPageId, null, null,
+                        "The requested publication target is not allowed", false, null, null, null, null, List.of());
+            }
         }
 
         // 2. Load and validate the document.

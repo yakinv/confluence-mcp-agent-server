@@ -67,8 +67,7 @@ public record ConfluenceConfig(
                         "CONFLUENCE_CONNECT_TIMEOUT_SECONDS", DEFAULT_CONNECT_TIMEOUT_SECONDS)),
                 Duration.ofSeconds(optionalPositiveInt(
                         "CONFLUENCE_REQUEST_TIMEOUT_SECONDS", DEFAULT_REQUEST_TIMEOUT_SECONDS)),
-                optionalIntInRange("CONFLUENCE_SEARCH_LIMIT", DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT),
-                PublishTargetsConfig.fromEnvironment().targets());
+                optionalIntInRange("CONFLUENCE_SEARCH_LIMIT", DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT));
     }
 
     private static String requiredEnv(String name) {

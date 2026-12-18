@@ -4,7 +4,6 @@ import io.modelcontextprotocol.json.McpJsonDefaults;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.config.ElicitationConfig;
-import org.example.config.PublishTargetsConfig;
 import org.example.confirmation.ElicitationConfirmationProvider;
 import org.example.confirmation.ExchangeElicitationTransport;
 import org.example.confirmation.UserConfirmationProvider;
@@ -76,7 +75,7 @@ public class ConfluenceMcpServer {
         DraftVersionSyncService draftVersionSyncService = new DraftVersionSyncService(confluenceClient);
         server.addTool(withLogging("sync_document_draft", createSyncDocumentDraftTool(draftVersionSyncService)));
         PublicationService publicationService = new PublicationService(
-                confluenceClient, PublishTargetsConfig.fromEnvironment().targets());
+                confluenceClient, System.getenv("CONFLUENCE_PUBLISH_PARENT_ID"));
         server.addTool(withLogging("publish_document",
                 createPublishDocumentTool(publicationService,
                         exchange -> req -> new ElicitationConfirmationProvider(
@@ -479,25 +478,20 @@ public class ConfluenceMcpServer {
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
-                        "page_id", Map.of("type", "string", "description", "Числовой ID управляемого ИИ-документа со статусом draft"),
-                        "space_key", Map.of("type", "string", "description", "Ключ пространства целевой родительской страницы; пара (space_key, target_parent_page_id) должна входить в allowlist CONFLUENCE_PUBLISH_TARGETS"),
-                        "target_parent_page_id", Map.of("type", "string", "description", "ID целевой родительской страницы в том же пространстве; пара (space_key, target_parent_page_id) должна входить в allowlist CONFLUENCE_PUBLISH_TARGETS")
+                        "page_id", Map.of("type", "string", "description", "ID управляемого ИИ-документа со статусом draft")
                 ),
-                "required", List.of("page_id", "space_key", "target_parent_page_id")
+                "required", List.of("page_id")
         );
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("publish_document", schema)
-                        .description("Публикует управляемый ИИ-документ со статусом draft, перемещая его в настроенную целевую родительскую страницу в том же Confluence space. Целевая пара (space_key, target_parent_page_id) ограничена allowlist CONFLUENCE_PUBLISH_TARGETS; клиент не может выбрать произвольную цель. Операция требует подтверждения пользователя через Elicitation. Возвращает типизированный результат с кодом исхода (OK, INVALID_ARGUMENT, PUBLISH_TARGETS_NOT_CONFIGURED, PUBLISH_TARGET_NOT_ALLOWED, INVALID_STATUS, PENDING_OPERATION_EXISTS, STATE_CHANGED_AFTER_CONFIRMATION, CONFLICT_409, PARTIAL_FAILURE и др.).")
+                        .description("Публикует управляемый ИИ-документ со статусом draft, перемещая его в родительскую страницу, заданную серверной настройкой CONFLUENCE_PUBLISH_PARENT_ID. Пространство определяется по этой странице; клиент не выбирает пространство или целевую страницу. Операция требует подтверждения пользователя через Elicitation. Возвращает типизированный результат с кодом исхода (OK, INVALID_ARGUMENT, PUBLISH_TARGET_NOT_CONFIGURED, PUBLISH_TARGET_NOT_ALLOWED, INVALID_STATUS, PENDING_OPERATION_EXISTS, STATE_CHANGED_AFTER_CONFIRMATION, CONFLICT_409, PARTIAL_FAILURE и др.).")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
                         Map<String, Object> args = request.arguments();
                         String pageId = getRequiredString(args, "page_id");
-                        String spaceKey = getRequiredString(args, "space_key");
-                        String targetParentPageId = getRequiredString(args, "target_parent_page_id");
                         UserConfirmationProvider provider = providerFactory.apply(exchange);
-                        var result = publicationService.publishDocument(
-                                pageId, spaceKey, targetParentPageId, provider);
+                        var result = publicationService.publishDocument(pageId, provider);
                         return success(mapper.writeValueAsString(result));
                     } catch (Exception e) {
                         return failure(e);

@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema;
-import org.example.config.PublishTarget;
 import org.example.confirmation.ConfirmationOutcome;
 import org.example.confirmation.ConfirmationRequest;
 import org.example.confirmation.ConfirmationResult;
@@ -53,12 +52,13 @@ class PublishDocumentToolTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> properties = (Map<String, Object>) schema.get("properties");
         assertEquals("string", ((Map<String, Object>) properties.get("page_id")).get("type"));
-        assertEquals("string", ((Map<String, Object>) properties.get("space_key")).get("type"));
-        assertEquals("string", ((Map<String, Object>) properties.get("target_parent_page_id")).get("type"));
+        assertEquals(1, properties.size());
+        assertFalse(properties.containsKey("space_key"));
+        assertFalse(properties.containsKey("target_parent_page_id"));
 
         @SuppressWarnings("unchecked")
         List<String> required = (List<String>) schema.get("required");
-        assertTrue(required.containsAll(List.of("page_id", "space_key", "target_parent_page_id")));
+        assertEquals(List.of("page_id"), required);
     }
 
     // --- 3: correct arguments reach the service ---
@@ -70,8 +70,7 @@ class PublishDocumentToolTest {
         McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createPublishDocumentTool(
                 service(gw), exchange -> provider);
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of(
-                "page_id", PAGE_ID, "space_key", SPACE, "target_parent_page_id", TARGET_ID));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", PAGE_ID));
 
         // The service reached the confirmation step, so it was invoked with the args.
         assertEquals(1, provider.callCount);
@@ -88,8 +87,7 @@ class PublishDocumentToolTest {
         McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createPublishDocumentTool(
                 service(new FakeGateway()), exchange -> new FakeProvider(ConfirmationOutcome.CONFIRMED));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of(
-                "space_key", SPACE, "target_parent_page_id", TARGET_ID));
+        McpSchema.CallToolResult result = invoke(spec, Map.of());
 
         assertTrue(result.isError());
         String text = text(result);
@@ -102,8 +100,7 @@ class PublishDocumentToolTest {
         McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createPublishDocumentTool(
                 service(new FakeGateway()), exchange -> new FakeProvider(ConfirmationOutcome.CONFIRMED));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of(
-                "page_id", "   ", "space_key", SPACE, "target_parent_page_id", TARGET_ID));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", "   "));
 
         assertTrue(result.isError());
         assertTrue(text(result).contains("page_id"));
@@ -114,8 +111,7 @@ class PublishDocumentToolTest {
         McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createPublishDocumentTool(
                 service(new FakeGateway()), exchange -> new FakeProvider(ConfirmationOutcome.CONFIRMED));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of(
-                "page_id", 456, "space_key", SPACE, "target_parent_page_id", TARGET_ID));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", 456));
 
         assertTrue(result.isError());
         assertTrue(text(result).contains("page_id"));
@@ -128,8 +124,7 @@ class PublishDocumentToolTest {
         McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createPublishDocumentTool(
                 service(new FakeGateway()), exchange -> new FakeProvider(ConfirmationOutcome.CONFIRMED));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of(
-                "page_id", PAGE_ID, "space_key", SPACE, "target_parent_page_id", TARGET_ID));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", PAGE_ID));
 
         assertFalse(result.isError());
         JsonNode body = MAPPER.readTree(text(result));
@@ -148,8 +143,7 @@ class PublishDocumentToolTest {
         McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createPublishDocumentTool(
                 service(new FakeGateway()), exchange -> new FakeProvider(ConfirmationOutcome.DECLINED_BY_USER));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of(
-                "page_id", PAGE_ID, "space_key", SPACE, "target_parent_page_id", TARGET_ID));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", PAGE_ID));
 
         // The tool call itself did not throw; the business outcome is in the body.
         JsonNode body = MAPPER.readTree(text(result));
@@ -165,8 +159,7 @@ class PublishDocumentToolTest {
         McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createPublishDocumentTool(
                 service(new FakeGateway()), exchange -> new FakeProvider(ConfirmationOutcome.CONFIRMATION_UNAVAILABLE));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of(
-                "page_id", PAGE_ID, "space_key", SPACE, "target_parent_page_id", TARGET_ID));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", PAGE_ID));
 
         JsonNode body = MAPPER.readTree(text(result));
         assertFalse(body.path("success").asBoolean());
@@ -184,8 +177,7 @@ class PublishDocumentToolTest {
         McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createPublishDocumentTool(
                 service(gw), exchange -> new FakeProvider(ConfirmationOutcome.CONFIRMED));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of(
-                "page_id", PAGE_ID, "space_key", SPACE, "target_parent_page_id", TARGET_ID));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", PAGE_ID));
 
         JsonNode body = MAPPER.readTree(text(result));
         assertFalse(body.path("success").asBoolean());
@@ -208,8 +200,7 @@ class PublishDocumentToolTest {
         McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createPublishDocumentTool(
                 service(gw), exchange -> new FakeProvider(ConfirmationOutcome.CONFIRMED));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of(
-                "page_id", PAGE_ID, "space_key", SPACE, "target_parent_page_id", TARGET_ID));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", PAGE_ID));
 
         assertTrue(result.isError());
         assertTrue(text(result).contains("Confluence MCP error"));
@@ -218,7 +209,7 @@ class PublishDocumentToolTest {
     // --- helpers ---
 
     private static PublicationService service(FakeGateway gw) {
-        return new PublicationService(gw, List.of(new PublishTarget(SPACE, TARGET_ID)));
+        return new PublicationService(gw, TARGET_ID);
     }
 
     private static McpSchema.CallToolResult invoke(McpServerFeatures.SyncToolSpecification spec, Map<String, Object> args) {
