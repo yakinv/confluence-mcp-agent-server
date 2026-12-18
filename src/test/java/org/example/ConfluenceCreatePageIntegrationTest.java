@@ -17,18 +17,17 @@ class ConfluenceCreatePageIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")
     void createsPageInConfiguredTestSpaceAndReadsItBack() throws Exception {
-        String spaceKey = requiredEnv("CONFLUENCE_TEST_SPACE_KEY");
         ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
         PageService service = new PageService(client, requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID"));
         String title = "MCP integration test " + System.currentTimeMillis();
         String content = "<p>Created by the Confluence MCP integration test.</p>";
 
-        var created = service.createPage(title, spaceKey, content, false);
+        var created = service.createPage(title, content, false);
 
         assertTrue(created.created());
         assertNotNull(created.id());
         assertEquals(title, created.title());
-        assertEquals(spaceKey, created.spaceKey());
+        assertFalse(created.spaceKey().isBlank());
 
         String pageJson = client.getPage(created.id());
         assertTrue(pageJson.contains(created.id()));

@@ -78,7 +78,7 @@ class DocumentPreparationIntegrationTest {
                 + "<h2>Verification</h2><p>Updated deterministic test content " + suffix + "</p>";
 
         PageService pageService = new PageService(client, draftsParentId);
-        var created = pageService.createPage(draftTitle, spaceKey, initialContent, false);
+        var created = pageService.createPage(draftTitle, initialContent, false);
         assertTrue(created.created());
         assertNotNull(created.id());
         assertEquals(spaceKey, created.spaceKey());

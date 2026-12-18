@@ -43,9 +43,17 @@ class PageServiceTest {
             if ("POST".equals(exchange.getRequestMethod())) {
                 postCount.incrementAndGet();
                 lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-                byte[] bytes = """
-                        {"id":"456","title":"New page","space":{"key":"DEV"},"version":{"number":1},"_links":{"webui":"/display/DEV/New+page"}}
-                        """.getBytes(StandardCharsets.UTF_8);
+                String responseSpaceKey;
+                try {
+                    responseSpaceKey = new com.fasterxml.jackson.databind.ObjectMapper()
+                            .readTree(lastBody.get()).path("space").path("key").asText();
+                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                    throw new IOException("Invalid create-page request fixture", e);
+                }
+                String responseJson = """
+                        {"id":"456","title":"New page","space":{"key":"%s"},"version":{"number":1},"_links":{"webui":"/display/%s/New+page"}}
+                        """.formatted(responseSpaceKey, responseSpaceKey);
+                byte[] bytes = responseJson.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, bytes.length);
                 try (var out = exchange.getResponseBody()) { out.write(bytes); }
@@ -68,7 +76,7 @@ class PageServiceTest {
     @Test
     void createsPageWithStorageBodyAndReturnsNormalizedResult() throws Exception {
         PageService service = service();
-        var result = service.createPage("New page", "DEV", "<p>Hello</p>", false);
+        var result = service.createPage("New page", "<p>Hello</p>", false);
 
         assertTrue(result.created());
         assertEquals("456", result.id());
@@ -84,7 +92,7 @@ class PageServiceTest {
 
     @Test
     void dryRunDoesNotPostAndValidatesParent() throws Exception {
-        var result = service().createPage("Child", "DEV", "<p>Body</p>", true);
+        var result = service().createPage("Child", "<p>Body</p>", true);
         assertFalse(result.created());
         assertNull(result.id());
         assertEquals(0, postCount.get());
@@ -92,23 +100,26 @@ class PageServiceTest {
     }
 
     @Test
-    void createsChildPageUnderConfiguredAncestorAndRejectsDifferentSpace() throws Exception {
-        service().createPage("Child", "DEV", "<p>Body</p>", false);
+    void derivesSpaceFromConfiguredParentAndCreatesUnderThatParent() throws Exception {
+        service().createPage("Child", "<p>Body</p>", false);
+        assertTrue(lastBody.get().contains("\"space\":{\"key\":\"DEV\"}"));
         assertTrue(lastBody.get().contains("\"ancestors\":[{\"id\":\"123\"}]"));
 
         postCount.set(0);
         parentResponse = "{\"id\":\"123\",\"space\":{\"key\":\"OTHER\"}}";
-        assertThrows(IllegalArgumentException.class,
-                () -> service().createPage("Child", "DEV", "<p>Body</p>", false));
-        assertEquals(0, postCount.get());
+        var result = service().createPage("Child", "<p>Body</p>", false);
+        assertTrue(result.created());
+        assertEquals("OTHER", result.spaceKey());
+        assertEquals(1, postCount.get());
+        assertTrue(lastBody.get().contains("\"space\":{\"key\":\"OTHER\"}"));
     }
 
     @Test
     void validatesInputBeforeMakingRequests() {
         assertThrows(IllegalArgumentException.class,
-                () -> service().createPage(" ", "DEV", "<p>Body</p>", false));
+                () -> service().createPage(" ", "<p>Body</p>", false));
         assertThrows(IllegalStateException.class,
-                () -> service("../1").createPage("Title", "DEV", "<p>Body</p>", false));
+                () -> service("../1").createPage("Title", "<p>Body</p>", false));
         assertEquals(0, postCount.get());
     }
 
@@ -116,7 +127,7 @@ class PageServiceTest {
     @Test
     void refusesToCreateDraftWhenConfiguredParentIsMissing() {
         assertThrows(IllegalStateException.class,
-                () -> service(null).createPage("Title", "DEV", "<p>Body</p>", false));
+                () -> service(null).createPage("Title", "<p>Body</p>", false));
         assertEquals(0, postCount.get());
     }
 

@@ -351,22 +351,20 @@ public class ConfluenceMcpServer {
                 "type", "object",
                 "properties", Map.of(
                         "title", Map.of("type", "string", "description", "Заголовок новой страницы Confluence"),
-                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence, в котором находится CONFLUENCE_DRAFTS_PARENT_ID"),
                         "content", Map.of("type", "string", "description", "Содержимое в Confluence Storage Format (XHTML), не Markdown"),
                         "dry_run", Map.of("type", "boolean", "description", "Если true, проверяет аргументы и настроенную корневую страницу черновиков, но не создаёт страницу")
                 ),
-                "required", List.of("title", "space_key", "content")
+                "required", List.of("title", "content")
         );
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("create_page", schema)
-                        .description("Создаёт черновик Confluence под серверной корневой страницей CONFLUENCE_DRAFTS_PARENT_ID. Родитель задаётся только конфигурацией сервера; клиент не может выбрать parent_id. space_key должен совпадать с пространством корневой страницы. content должен быть в Confluence Storage Format, а не Markdown. Для проверки без записи используйте dry_run=true.")
+                        .description("Создаёт черновик Confluence под серверной корневой страницей CONFLUENCE_DRAFTS_PARENT_ID. Сервер сам определяет пространство по настроенной родительской странице; space_key и parent_id передавать не нужно. content должен быть в Confluence Storage Format, а не Markdown. Для проверки без записи используйте dry_run=true.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
                         Map<String, Object> args = request.arguments();
                         String title = getRequiredString(args, "title");
-                        String spaceKey = getRequiredString(args, "space_key");
                         String content = getRequiredString(args, "content");
                         if (args.containsKey("parent_id")) {
                             throw new IllegalArgumentException(
@@ -374,7 +372,7 @@ public class ConfluenceMcpServer {
                         }
                         boolean dryRun = getOptionalBoolean(args, "dry_run", false);
 
-                        var result = pageService.createPage(title, spaceKey, content, dryRun);
+                        var result = pageService.createPage(title, content, dryRun);
                         return success(mapper.writeValueAsString(result));
                     } catch (Exception e) {
                         return failure(e);

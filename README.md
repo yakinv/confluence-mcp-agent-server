@@ -201,7 +201,7 @@ Remove-Item Env:CONFLUENCE_INTEGRATION_TEST
 
 ### Создание страниц и управляемых документов
 
-`create_page` создаёт обычную страницу Confluence без метаданных жизненного цикла ИИ-документов. Его прежний контракт с `title`, `space_key`, `content` и `dry_run` сохранён.
+`create_page` создаёт обычную страницу Confluence без метаданных жизненного цикла ИИ-документов. Передавайте `title`, `content` в Confluence Storage Format и необязательный `dry_run`. Пространство определяется сервером по настроенной странице `CONFLUENCE_DRAFTS_PARENT_ID`; `space_key` и `parent_id` в запросе не нужны.
 
 Ответ инструмента — JSON в snake_case: `created`, `dry_run` (фактический режим вызова), `page_id` (`null` при dry-run), `title`, `space_key`, `version` (`null` при dry-run), `url` (`null`, если Confluence не вернул ссылку), `message`. При `dry_run=true`: `created=false`; при создании: `created=true`, `dry_run=false`.
 

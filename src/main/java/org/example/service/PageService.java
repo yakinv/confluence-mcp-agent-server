@@ -13,11 +13,9 @@ import java.time.Instant;
 
 import java.io.IOException;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /** Business rules for page operations, kept separate from MCP transport handlers. */
 public final class PageService {
-    private static final Pattern SPACE_KEY = Pattern.compile("[A-Za-z0-9_-]{1,255}");
     private final ConfluenceClient client;
     private final ObjectMapper mapper;
     private final String draftsParentId;
@@ -47,10 +45,9 @@ public final class PageService {
      */
     public CreatePageResult createPage(
             String title,
-            String spaceKey,
             String content,
             boolean dryRun) throws IOException, InterruptedException {
-        validate(title, spaceKey, content);
+        validate(title, content);
         String parentId = requireDraftsParentId();
 
         // The parent is controlled by server configuration, never by MCP request arguments.
@@ -64,21 +61,16 @@ public final class PageService {
             throw new IllegalArgumentException(
                     "Could not determine the configured drafts parent's space; refusing to create the page");
         }
-        if (!spaceKey.equals(parentSpaceKey)) {
-            throw new IllegalArgumentException(
-                    "space_key must match the space containing CONFLUENCE_DRAFTS_PARENT_ID");
-        }
-
         if (dryRun) {
             return new CreatePageResult(
-                    false, true, null, title, spaceKey, null, null,
+                    false, true, null, title.trim(), parentSpaceKey, null, null,
                     "Validation successful. No page was created.");
         }
 
         ObjectNode payload = mapper.createObjectNode();
         payload.put("type", "page");
         payload.put("title", title.trim());
-        payload.putObject("space").put("key", spaceKey);
+        payload.putObject("space").put("key", parentSpaceKey);
         ObjectNode storage = payload.putObject("body").putObject("storage");
         storage.put("value", content);
         storage.put("representation", "storage");
@@ -94,7 +86,7 @@ public final class PageService {
         }
 
         String returnedTitle = created.path("title").asText(title.trim());
-        String returnedSpaceKey = created.path("space").path("key").asText(spaceKey);
+        String returnedSpaceKey = created.path("space").path("key").asText(parentSpaceKey);
         JsonNode versionNode = created.path("version").path("number");
         Integer version = versionNode.isInt() ? versionNode.intValue() : null;
         String webui = created.path("_links").path("webui").asText("");
@@ -260,15 +252,12 @@ public final class PageService {
         return draftsParentId;
     }
 
-    private static void validate(String title, String spaceKey, String content) {
+    private static void validate(String title, String content) {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("title must be a non-empty string");
         }
         if (title.length() > 255) {
             throw new IllegalArgumentException("title must not exceed 255 characters");
-        }
-        if (spaceKey == null || !SPACE_KEY.matcher(spaceKey).matches()) {
-            throw new IllegalArgumentException("space_key must contain 1-255 letters, digits, underscores or hyphens");
         }
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("content must be a non-empty string in Confluence Storage Format");
