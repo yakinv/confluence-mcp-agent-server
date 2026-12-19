@@ -18,21 +18,22 @@ src/
 ├── main/java/org/example/
 │   ├── ConfluenceMcpServer.java   # Точка входа, регистрация MCP-инструментов
 │   ├── ConfluenceClient.java      # HTTP-клиент Confluence REST API
+│   ├── ConfluenceGateway.java     # Контракт для вызовов Confluence (интерфейс)
 │   ├── ConfluenceApiException.java
 │   ├── config/
-│   │   └── ConfluenceConfig.java  # Конфигурация из переменных окружения
+│   │   ├── ConfluenceConfig.java  # Конфигурация из переменных окружения
+│   │   └── ElicitationConfig.java # Таймауты и лимиты Elicitation
 │   ├── model/                     # Модели результатов инструментов
 │   ├── confirmation/              # Контракт и MCP-адаптер доверенного Elicitation
 │   └── service/
-│       ├── PageService.java       # Логика create_page / update_page
-│       ├── DocumentCreationService.java # Управляемые документы и метаданные
-│       ├── DocumentUpdateService.java   # Рабочие копии и обновление опубликованных документов
-│       ├── DraftVersionSyncService.java # Синхронизация после ручных правок черновика
+│       ├── PageService.java             # Логика create_page / update_page
+│       ├── DocumentCreationService.java # Создание страницы по шаблону
+│       ├── DocumentUpdateService.java   # Рабочие копии и обновление оригинала
 │       ├── DraftDiscardService.java     # Подтверждаемая отмена черновика
-│       ├── PublicationService.java      # Публикация черновика
-│       ├── DocumentMetadataValidator.java
-│       ├── StatusHistoryValidator.java
-│       └── TemplateService.java         # Логика шаблонов
+│       ├── ContentPropertyService.java  # Чтение/запись Content Properties (ai-document-update)
+│       ├── TemplateService.java         # Логика шаблонов
+│       ├── TemplateFileService.java     # Локальные JSON-файлы импорта/экспорта
+│       └── UpdatePageException.java     # Ошибка обновления страницы
 ├── main/resources/
 │   └── simplelogger.properties    # Конфигурация slf4j-simple (stderr)
 ├── test/java/org/example/         # Unit- и интеграционные тесты
@@ -139,7 +140,7 @@ mvn test
 - `approve_document_update` - применение рабочей копии к оригиналу с Elicitation; при изменении оригинала требует явного разрешения на полную замену
 - `discard_document_draft` - удаление обычного черновика или рабочей копии с Elicitation
 
-Принадлежность шаблонов определяется иерархией под `CONFLUENCE_TEMPLATES_ROOT_ID`; служебное свойство `ai-document-template` не используется. Локальные файлы импорта/экспорта ограничены `CONFLUENCE_TEMPLATE_FILES_DIR`.
+Принадлежность шаблонов определяется иерархией под `CONFLUENCE_TEMPLATES_ROOT_ID`. Локальные файлы импорта/экспорта ограничены `CONFLUENCE_TEMPLATE_FILES_DIR`.
 
 MCP не ведёт собственные статусы документов и не хранит историю их изменений. Новый документ пользователь самостоятельно перемещает в целевую папку Confluence. Обычные страницы не имеют MCP Content Properties; единственное свойство MCP - `ai-document-update` на рабочей копии, содержащее `sourcePageId`, `sourcePageVersion`, `sourceTitle` и `sourceContentSha256`. История версий берётся непосредственно из Confluence.
 
