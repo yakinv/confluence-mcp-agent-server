@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class DocumentPreparationIntegrationTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final String TEMPLATE_PROPERTY = "ai-document-template";
 
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")
@@ -35,21 +34,17 @@ class DocumentPreparationIntegrationTest {
         JsonNode catalog = MAPPER.readTree(templateService.listTemplates(catalogRootId, 0, 100));
         JsonNode results = catalog.path("results");
         assertTrue(results.isArray(), "Template catalog response must contain a results array");
-        assertFalse(results.isEmpty(), "No active templates were found in the configured test catalog");
+        assertFalse(results.isEmpty(), "No templates were found in the configured test catalog");
 
-        String requestedType = optionalEnv("CONFLUENCE_TEST_TEMPLATE_TYPE");
         List<JsonNode> matchingTemplates = new ArrayList<>();
         for (JsonNode candidate : results) {
             String templateId = candidate.path("id").asText("");
             assertFalse(templateId.isBlank(), "Catalog entry must have a page ID");
-            assertTrue(templateService.isActiveTemplate(templateId),
-                    "TemplateService returned a page that is not active: " + templateId);
-            JsonNode property = MAPPER.readTree(client.getContentProperty(templateId, TEMPLATE_PROPERTY));
-            String templateType = property.path("value").path("templateType").asText("");
-            if (requestedType == null || requestedType.equals(templateType)) matchingTemplates.add(candidate);
+            assertTrue(templateService.isTemplatePage(templateId, catalogRootId),
+                    "TemplateService returned a page outside the templates hierarchy: " + templateId);
+            matchingTemplates.add(candidate);
         }
-        assertFalse(matchingTemplates.isEmpty(), requestedType == null
-                ? "No active template is available" : "No active template has templateType=" + requestedType);
+        assertFalse(matchingTemplates.isEmpty(), "No template is available in the configured hierarchy");
 
         JsonNode selectedTemplate = matchingTemplates.get(0);
         String templateId = selectedTemplate.path("id").asText();
@@ -65,15 +60,14 @@ class DocumentPreparationIntegrationTest {
         String draftTitle = "MCP document preparation integration test " + suffix;
         String initialContent = "<h1>Integration test document</h1>"
                 + "<p>Prepared using template: " + escapeXml(templateTitle) + "</p>"
-                + "<p>Template type: " + escapeXml(requestedType == null ? "selected-active-template" : requestedType)
-                + "</p><p>Initial deterministic test content " + suffix + "</p>";
+                + "<p>Initial deterministic test content " + suffix + "</p>";
         String updatedContent = initialContent
                 + "<h2>Verification</h2><p>Updated deterministic test content " + suffix + "</p>";
 
         String pageId = null;
         boolean verified = false;
         try {
-            DocumentCreationService creation = new DocumentCreationService(client, draftsParentId);
+            DocumentCreationService creation = new DocumentCreationService(client, draftsParentId, catalogRootId);
             var created = creation.createDocument(draftTitle, templateId, templateVersion, initialContent, false);
             assertTrue(created.success(), created.error_message());
             pageId = created.page_id();
@@ -89,7 +83,6 @@ class DocumentPreparationIntegrationTest {
                     .contains("Prepared using template: " + escapeXml(templateTitle)));
             assertPropertyMissing(client, pageId, "ai-document");
             assertPropertyMissing(client, pageId, "ai-document-status-history");
-            assertPropertyMissing(client, pageId, "ai-document-template");
 
             PageService pageService = new PageService(client, draftsParentId);
             var updated = pageService.updatePage(pageId, null, updatedContent, false);
@@ -133,11 +126,6 @@ class DocumentPreparationIntegrationTest {
             throw new IllegalStateException("Set " + name + " to run this integration test");
         }
         return value.trim();
-    }
-
-    private static String optionalEnv(String name) {
-        String value = System.getenv(name);
-        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private static String escapeXml(String value) {

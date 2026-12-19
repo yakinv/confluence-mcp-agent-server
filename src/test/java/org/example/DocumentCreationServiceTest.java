@@ -19,13 +19,10 @@ class DocumentCreationServiceTest {
     @Test
     void createsOrdinaryPageWithoutLifecycleOrTemplateProvenanceProperties() throws Exception {
         FakeGateway gateway = new FakeGateway();
-        gateway.addPage("10", "Template", 3, null, "DOC");
+        gateway.addPage("99", "Templates root", 1, null, "DOC");
+        gateway.addPage("10", "Template", 3, "99", "DOC");
         gateway.addPage("20", "Drafts", 1, null, "DOC");
-        gateway.putProperty("10", "ai-document-template", """
-                {"schemaVersion":1,"templateType":"specification","description":"Spec template","active":true}
-                """);
-
-        DocumentCreationService service = new DocumentCreationService(gateway, "20");
+        DocumentCreationService service = new DocumentCreationService(gateway, "20", "99");
         CreateDocumentResult result = service.createDocument("New spec", "10", 3,
                 "<p>Prepared content</p>", false);
 
@@ -40,18 +37,15 @@ class DocumentCreationServiceTest {
     @Test
     void dryRunDoesNotCreatePageOrProperties() throws Exception {
         FakeGateway gateway = new FakeGateway();
-        gateway.addPage("10", "Template", 3, null, "DOC");
+        gateway.addPage("99", "Templates root", 1, null, "DOC");
+        gateway.addPage("10", "Template", 3, "99", "DOC");
         gateway.addPage("20", "Drafts", 1, null, "DOC");
-        gateway.putProperty("10", "ai-document-template", """
-                {"schemaVersion":1,"templateType":"specification","description":"Spec template","active":true}
-                """);
-
-        CreateDocumentResult result = new DocumentCreationService(gateway, "20")
+        CreateDocumentResult result = new DocumentCreationService(gateway, "20", "99")
                 .createDocument("New spec", "10", 3, "<p>Content</p>", true);
 
         assertTrue(result.valid(), result.error_message());
         assertFalse(result.success());
-        assertEquals(2, gateway.pages.size());
+        assertEquals(3, gateway.pages.size());
         assertFalse(gateway.properties.containsKey("20"));
     }
 
@@ -64,7 +58,10 @@ class DocumentCreationServiceTest {
             ObjectNode page = M.createObjectNode(); page.put("id", id); page.put("type", "page"); page.put("title", title);
             page.putObject("space").put("key", space); page.putObject("version").put("number", version);
             page.putObject("body").putObject("storage").put("value", "<p>template</p>").put("representation", "storage");
-            if (parent != null) page.putArray("ancestors").addObject().put("id", parent);
+            if (parent != null) {
+                page.putArray("ancestors").addObject().put("id", parent);
+                if (!"99".equals(parent)) page.withArray("ancestors").addObject().put("id", "99");
+            }
             pages.put(id, page);
         }
         void putProperty(String pageId, String key, String json) throws Exception {

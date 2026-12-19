@@ -5,39 +5,40 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceApiException;
 import org.example.ConfluenceGateway;
-import org.example.model.ContentPropertyRecord;
 import org.example.model.CreateDocumentResult;
 
 import java.io.IOException;
-import java.util.regex.Pattern;
 
 /** Creates ordinary Confluence pages from validated catalog templates. */
 public final class DocumentCreationService {
-    public static final String TEMPLATE_PROPERTY = "ai-document-template";
-    private static final Pattern TEMPLATE_TYPE = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
-
     private final ConfluenceGateway client;
-    private final ContentPropertyService properties;
     private final ObjectMapper mapper;
     private final String draftsParentId;
+    private final String templatesRootPageId;
 
     public DocumentCreationService(ConfluenceGateway client) {
-        this(client, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), new ObjectMapper());
+        this(client, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), new ObjectMapper());
     }
 
     public DocumentCreationService(ConfluenceGateway client, String draftsParentId) {
-        this(client, draftsParentId, new ObjectMapper());
+        this(client, draftsParentId, System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), new ObjectMapper());
+    }
+
+    public DocumentCreationService(ConfluenceGateway client, String draftsParentId, String templatesRootPageId) {
+        this(client, draftsParentId, templatesRootPageId, new ObjectMapper());
     }
 
     DocumentCreationService(
             ConfluenceGateway client,
             String draftsParentId,
+            String templatesRootPageId,
             ObjectMapper mapper) {
         this.client = client;
-        this.properties = new ContentPropertyService(client);
         this.mapper = mapper;
         this.draftsParentId = draftsParentId == null || draftsParentId.isBlank()
                 ? null : draftsParentId.trim();
+        this.templatesRootPageId = templatesRootPageId == null || templatesRootPageId.isBlank()
+                ? null : templatesRootPageId.trim();
     }
 
     public CreateDocumentResult createDocument(
@@ -66,7 +67,7 @@ public final class DocumentCreationService {
 
         CreateDocumentResult verification = verifyTemplateUnchanged(
                 title, parent.spaceKey(), templatePageId, expectedTemplatePageVersion,
-                template.version(), template.documentType());
+                template.version());
         if (verification != null) {
             return verification;
         }
@@ -85,14 +86,9 @@ public final class DocumentCreationService {
     }
 
     /** Результат фазы: либо готовый ответ-ошибка, либо версия шаблона и тип документа. */
-    private record TemplateLoad(CreateDocumentResult error, int version, String documentType) {
-        static TemplateLoad ok(int version, String documentType) {
-            return new TemplateLoad(null, version, documentType);
-        }
-
-        static TemplateLoad fail(CreateDocumentResult error) {
-            return new TemplateLoad(error, 0, null);
-        }
+    private record TemplateLoad(CreateDocumentResult error, int version) {
+        static TemplateLoad ok(int version) { return new TemplateLoad(null, version); }
+        static TemplateLoad fail(CreateDocumentResult error) { return new TemplateLoad(error, 0); }
     }
 
     /** Результат фазы: либо готовый ответ-ошибка, либо родительская страница черновиков и пространство. */
@@ -139,31 +135,23 @@ public final class DocumentCreationService {
                             "actual_version", actualTemplateVersion)));
         }
 
-        ContentPropertyRecord templateMetadata;
-        try {
-            templateMetadata = properties.get(templatePageId, TEMPLATE_PROPERTY);
-        } catch (ConfluenceApiException e) {
-            if (e.statusCode() == 404) {
-                return TemplateLoad.fail(error("INVALID_TEMPLATE_METADATA", "The selected page has no ai-document-template metadata.",
-                        false, title, null, templatePageId, actualTemplateVersion, null));
-            }
-            if (e.statusCode() == 403) {
-                return TemplateLoad.fail(error("TEMPLATE_UNAVAILABLE", "The selected template is unavailable.",
-                        false, title, null, templatePageId, actualTemplateVersion, null));
-            }
-            throw e;
-        }
-        JsonNode templateValue = templateMetadata.value();
-        if (!isValidTemplateMetadata(templateValue)) {
-            return TemplateLoad.fail(error("INVALID_TEMPLATE_METADATA", "Template metadata is invalid or uses an unsupported schema version.",
+        if (templatesRootPageId == null || !templatesRootPageId.matches("\\d+")) {
+            return TemplateLoad.fail(error("TEMPLATES_ROOT_UNAVAILABLE",
+                    "CONFLUENCE_TEMPLATES_ROOT_ID must be configured to validate the selected template.",
                     false, title, null, templatePageId, actualTemplateVersion, null));
         }
-        if (!templateValue.path("active").asBoolean()) {
-            return TemplateLoad.fail(error("TEMPLATE_INACTIVE", "The selected template is inactive.",
+        JsonNode ancestors = templatePage.path("ancestors");
+        boolean insideTemplateTree = false;
+        if (ancestors.isArray()) {
+            for (JsonNode ancestor : ancestors) {
+                if (templatesRootPageId.equals(ancestor.path("id").asText())) insideTemplateTree = true;
+            }
+        }
+        if (!insideTemplateTree) {
+            return TemplateLoad.fail(error("INVALID_TEMPLATE", "The selected page is not inside the configured templates hierarchy.",
                     false, title, null, templatePageId, actualTemplateVersion, null));
         }
-        String documentType = templateValue.path("templateType").asText();
-        return TemplateLoad.ok(actualTemplateVersion, documentType);
+        return TemplateLoad.ok(actualTemplateVersion);
     }
 
     private ParentLoad resolveDraftsParent(String title, String templatePageId, int actualTemplateVersion)
@@ -187,11 +175,10 @@ public final class DocumentCreationService {
         return ParentLoad.ok(parentId, spaceKey);
     }
 
-    // Re-read both the page version and metadata immediately before creation. Content
-    // Properties can change independently of the Confluence page version.
+    // Re-read the page immediately before creation to ensure the template version and hierarchy are unchanged.
     private CreateDocumentResult verifyTemplateUnchanged(
             String title, String spaceKey, String templatePageId, int expectedTemplatePageVersion,
-            int actualTemplateVersion, String documentType) throws IOException, InterruptedException {
+            int actualTemplateVersion) throws IOException, InterruptedException {
         final JsonNode latestTemplatePage;
         try {
             latestTemplatePage = readPage(templatePageId, "template");
@@ -207,27 +194,14 @@ public final class DocumentCreationService {
                     details("expected_version", expectedTemplatePageVersion,
                             "actual_version", latestTemplateVersion));
         }
-        ContentPropertyRecord latestMetadata;
-        try {
-            latestMetadata = properties.get(templatePageId, TEMPLATE_PROPERTY);
-        } catch (ConfluenceApiException e) {
-            return error("TEMPLATE_UNAVAILABLE", "The selected template metadata became unavailable.",
-                    false, title, spaceKey, templatePageId, latestTemplateVersion, null);
+        JsonNode ancestors = latestTemplatePage.path("ancestors");
+        boolean insideTemplateTree = false;
+        if (ancestors.isArray()) for (JsonNode ancestor : ancestors) {
+            if (templatesRootPageId.equals(ancestor.path("id").asText())) insideTemplateTree = true;
         }
-        JsonNode latestValue = latestMetadata.value();
-        if (!isValidTemplateMetadata(latestValue)) {
-            return error("INVALID_TEMPLATE_METADATA", "Template metadata is invalid or uses an unsupported schema version.",
+        if (!insideTemplateTree) {
+            return error("INVALID_TEMPLATE", "The selected page is no longer inside the configured templates hierarchy.",
                     false, title, spaceKey, templatePageId, latestTemplateVersion, null);
-        }
-        if (!latestValue.path("active").asBoolean()) {
-            return error("TEMPLATE_INACTIVE", "The selected template was deactivated before creation.",
-                    false, title, spaceKey, templatePageId, latestTemplateVersion, null);
-        }
-        if (!documentType.equals(latestValue.path("templateType").asText())) {
-            return error("TEMPLATE_VERSION_CHANGED", "The template metadata changed after preparation. Read the template again and prepare the document again.",
-                    false, title, spaceKey, templatePageId, latestTemplateVersion,
-                    details("expected_template_type", documentType,
-                            "actual_template_type", latestValue.path("templateType").asText()));
         }
         return null;
     }
@@ -309,25 +283,6 @@ public final class DocumentCreationService {
             }
             throw e;
         }
-    }
-
-    private boolean isValidTemplateMetadata(JsonNode value) {
-        if (value == null || !value.isObject()) return false;
-        JsonNode schema = value.get("schemaVersion");
-        JsonNode type = value.get("templateType");
-        JsonNode description = value.get("description");
-        JsonNode active = value.get("active");
-        // Только JSON-целое (не строка и не дробное, включая 1.0), помещающееся в 32-битный int:
-        // без canConvertToInt() переполненное значение могло усекаться intValue() до 1
-        boolean validSchema = schema != null
-                && schema.isIntegralNumber()
-                && !schema.isFloatingPointNumber()
-                && schema.canConvertToInt()
-                && schema.intValue() == 1;
-        return validSchema
-                && type != null && type.isTextual() && TEMPLATE_TYPE.matcher(type.textValue()).matches()
-                && description != null && description.isTextual() && !description.textValue().isBlank()
-                && active != null && active.isBoolean();
     }
 
     private static int requiredPageVersion(JsonNode page, String description) throws IOException {

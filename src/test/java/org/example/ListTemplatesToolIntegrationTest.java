@@ -21,7 +21,7 @@ class ListTemplatesToolIntegrationTest {
             named = "CONFLUENCE_INTEGRATION_TEST",
             matches = "true"
     )
-    void listsActiveTemplatesThroughMcpHandler() throws Exception {
+    void listsTemplatesByHierarchyThroughMcpHandler() throws Exception {
 
         String rootPageId =
                 System.getenv("CONFLUENCE_TEST_TEMPLATES_ROOT_ID");
@@ -68,7 +68,7 @@ class ListTemplatesToolIntegrationTest {
                 "Response must contain a results array");
 
         assertTrue(templates.size() > 0,
-                "No active templates found in the catalog");
+                "No templates found in the catalog");
 
         boolean expectedTemplateFound = false;
 
@@ -80,7 +80,7 @@ class ListTemplatesToolIntegrationTest {
         }
 
         assertTrue(expectedTemplateFound,
-                "Expected active template 2129923 was not found");
+                "Expected template 2129923 was not found");
 
     }
 }
