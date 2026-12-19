@@ -1,3 +1,5 @@
+> **Исторический аудит.** Отдельная синхронизация `currentPageVersion` удалена 19.12.2026. Актуальная модель не хранит версию страницы в метаданных MCP; см. [`../DOCUMENT_LIFECYCLE.md`](../DOCUMENT_LIFECYCLE.md).
+
 # Draft version synchronization
 
 ## Purpose

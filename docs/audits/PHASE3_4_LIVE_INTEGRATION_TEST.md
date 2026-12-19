@@ -1,3 +1,5 @@
+> **Исторический тестовый отчёт.** Публикационный workflow, описанный в этом отчёте, удалён 19.12.2026. Не использовать как описание текущего MCP API.
+
 # Phase 3.4 — Live integration test: `ConfluencePublishDocumentIT`
 
 ## 1. Дата и версия Confluence

@@ -8,10 +8,12 @@ import org.example.ConfluenceApiException;
 import org.example.ConfluenceClient;
 
 import java.io.IOException;
+import java.util.regex.Pattern;
 
 public final class TemplateService {
 
     private static final String PROPERTY_KEY = "ai-document-template";
+    private static final Pattern TEMPLATE_TYPE = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
 
     private final ConfluenceClient client;
     private final ObjectMapper mapper;
@@ -116,7 +118,7 @@ public final class TemplateService {
                 && schemaVersion.intValue() == 1
                 && templateType != null
                 && templateType.isTextual()
-                && DocumentMetadataValidator.TEMPLATE_TYPE.matcher(templateType.textValue()).matches()
+                && TEMPLATE_TYPE.matcher(templateType.textValue()).matches()
                 && description != null
                 && description.isTextual()
                 && !description.textValue().isBlank()

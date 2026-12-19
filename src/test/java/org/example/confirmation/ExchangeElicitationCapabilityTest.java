@@ -134,9 +134,8 @@ class ExchangeElicitationCapabilityTest {
                 new ElicitationConfirmationProvider(transport, new java.util.concurrent.Semaphore(3));
 
         ConfirmationRequest request = new ConfirmationRequest(
-                "publish_document", "123", "Тестовая страница", "SPACE",
-                "draft", "published", null, 5,
-                new PublicationTarget("TARGET", "456"),
+                "approve_document_update", "123", "Тестовая страница", "SPACE",
+                "Применение изменений", 5,
                 java.util.List.of("версия будет зафиксирована"),
                 java.util.List.of(new ConfirmationField("decision", "Подтвердить операцию?", "string", true,
                         java.util.List.of("confirm", "decline"))));

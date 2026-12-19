@@ -8,12 +8,10 @@ import org.example.confirmation.ElicitationConfirmationProvider;
 import org.example.confirmation.ExchangeElicitationTransport;
 import org.example.confirmation.UserConfirmationProvider;
 import org.example.service.PageService;
-import org.example.service.PublicationService;
 import org.example.service.UpdatePageException;
 import org.example.service.DocumentCreationService;
 import org.example.service.DraftDiscardService;
 import org.example.service.DocumentUpdateService;
-import org.example.service.DraftVersionSyncService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -41,9 +39,8 @@ public class ConfluenceMcpServer {
 
         // Elicitation infrastructure (Phase 1.5): validated fail-fast at
         // startup. The request timeout is applied globally to the SDK; the
-        // shared Semaphore is created once here and will be passed to every
-        // ElicitationConfirmationProvider instance when Stage 3 wires the
-        // confirmation tools.
+        // shared Semaphore is created once here and passed to each
+        // ElicitationConfirmationProvider instance used by confirmation tools.
         ElicitationConfig elicitationConfig = ElicitationConfig.fromEnvironment();
         Semaphore elicitationSemaphore = new Semaphore(elicitationConfig.maxConcurrent());
 
@@ -74,35 +71,24 @@ public class ConfluenceMcpServer {
         server.addTool(withLogging("create_page", createCreatePageTool(pageService)));
         DocumentCreationService documentCreationService = new DocumentCreationService(confluenceClient);
         server.addTool(withLogging("create_document", createCreateDocumentTool(documentCreationService)));
-        DraftVersionSyncService draftVersionSyncService = new DraftVersionSyncService(confluenceClient);
-        server.addTool(withLogging("sync_document_draft", createSyncDocumentDraftTool(draftVersionSyncService)));
-        PublicationService publicationService = new PublicationService(
-                confluenceClient, System.getenv("CONFLUENCE_PUBLISH_PARENT_ID"));
-        server.addTool(withLogging("publish_document",
-                createPublishDocumentTool(publicationService,
-                        exchange -> req -> new ElicitationConfirmationProvider(
-                                new ExchangeElicitationTransport(exchange), elicitationSemaphore)
-                                .confirm(req))));
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
         DocumentUpdateService documentUpdateService = new DocumentUpdateService(confluenceClient);
         server.addTool(withLogging("create_document_update", createCreateDocumentUpdateTool(documentUpdateService)));
-        server.addTool(withLogging("publish_document_update", createPublishDocumentUpdateTool(
+        server.addTool(withLogging("approve_document_update", createApproveDocumentUpdateTool(
                 documentUpdateService, exchange -> req -> new ElicitationConfirmationProvider(
                         new ExchangeElicitationTransport(exchange), elicitationSemaphore).confirm(req))));
         DraftDiscardService draftDiscardService = new DraftDiscardService(confluenceClient);
         server.addTool(withLogging("discard_document_draft", createDiscardDocumentDraftTool(
                 draftDiscardService, exchange -> req -> new ElicitationConfirmationProvider(
                         new ExchangeElicitationTransport(exchange), elicitationSemaphore).confirm(req))));
-        server.addTool(withLogging("get_document_metadata", createGetDocumentMetadataTool(documentCreationService)));
 
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
         // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, list_page_versions, get_page_version, get_page_template, "
-                + "list_templates, create_page, create_document, "
-                + "publish_document, update_page, create_document_update, publish_document_update, discard_document_draft, "
-                + "sync_document_draft, get_document_metadata. "
+                + "list_templates, create_page, create_document, update_page, create_document_update, "
+                + "approve_document_update, discard_document_draft. "
                 + "Elicitation: requestTimeout={}s, maxConcurrent={}",
                 elicitationConfig.requestTimeout().toSeconds(), elicitationConfig.maxConcurrent());
 
@@ -422,9 +408,9 @@ public class ConfluenceMcpServer {
                         Map<String, Object> args = request.arguments();
                         String title = getRequiredString(args, "title");
                         String content = getRequiredString(args, "content");
-                        if (args.containsKey("parent_id")) {
+                        if (args.containsKey("parent_id") || args.containsKey("space_key")) {
                             throw new IllegalArgumentException(
-                                    "Argument 'parent_id' is not supported; the drafts parent is controlled by CONFLUENCE_DRAFTS_PARENT_ID");
+                                    "Arguments 'parent_id' and 'space_key' are not supported; the drafts parent and space are server-controlled");
                         }
                         boolean dryRun = getOptionalBoolean(args, "dry_run", false);
 
@@ -443,17 +429,17 @@ public class ConfluenceMcpServer {
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
-                        "title", Map.of("type", "string", "description", "Заголовок управляемого ИИ-документа"),
+                        "title", Map.of("type", "string", "description", "Заголовок нового документа"),
                         "template_page_id", Map.of("type", "string", "description", "ID выбранного активного шаблона из list_templates"),
                         "template_page_version", Map.of("type", "integer", "minimum", 1, "description", "Версия шаблона, инструкции которой использовались при подготовке содержимого"),
                         "content", Map.of("type", "string", "description", "Подготовленное ИИ содержимое в Confluence Storage Format (XHTML), не Markdown"),
-                        "dry_run", Map.of("type", "boolean", "description", "Проверяет шаблон и корневую страницу черновиков без создания страницы и метаданных")
+                        "dry_run", Map.of("type", "boolean", "description", "Проверяет шаблон и корневую страницу черновиков без создания страницы")
                 ),
                 "required", List.of("title", "template_page_id", "template_page_version", "content")
         );
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("create_document", schema)
-                        .description("Создаёт управляемый ИИ-документ со статусом draft. Передавайте ID и версию шаблона, на основе которого подготовлено содержимое. Сервер повторно проверяет шаблон, определяет documentType по templateType и размещает страницу под CONFLUENCE_DRAFTS_PARENT_ID. Создаёт ai-document и начальное событие ai-document-status-history. Для предварительной проверки используйте dry_run=true. Не используйте этот инструмент для обычных страниц — для них предназначен create_page.")
+                        .description("Создаёт обычную страницу Confluence из выбранного шаблона и размещает её под CONFLUENCE_DRAFTS_PARENT_ID. Сервер проверяет версию и активность шаблона. Собственные метаданные жизненного цикла или происхождения из шаблона не создаются. Для предварительной проверки используйте dry_run=true.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
@@ -521,35 +507,6 @@ public class ConfluenceMcpServer {
                                 .content(List.of(McpSchema.TextContent.builder(diagnostic.toString()).build()))
                                 .isError(true)
                                 .build();
-                    } catch (Exception e) {
-                        return failure(e);
-                    }
-                })
-                .build();
-    }
-
-    static McpServerFeatures.SyncToolSpecification createPublishDocumentTool(
-            PublicationService publicationService,
-            java.util.function.Function<McpSyncServerExchange, UserConfirmationProvider> providerFactory) {
-        ObjectMapper mapper = new ObjectMapper();
-        Map<String, Object> schema = Map.of(
-                "type", "object",
-                "properties", Map.of(
-                        "page_id", Map.of("type", "string", "description", "ID управляемого ИИ-документа со статусом draft")
-                ),
-                "required", List.of("page_id")
-        );
-        return McpServerFeatures.SyncToolSpecification.builder()
-                .tool(McpSchema.Tool.builder("publish_document", schema)
-                        .description("Публикует управляемый ИИ-документ со статусом draft, перемещая его в родительскую страницу, заданную серверной настройкой CONFLUENCE_PUBLISH_PARENT_ID. Пространство определяется по этой странице; клиент не выбирает пространство или целевую страницу. Операция требует подтверждения пользователя через Elicitation. Возвращает типизированный результат с кодом исхода (OK, INVALID_ARGUMENT, PUBLISH_TARGET_NOT_CONFIGURED, PUBLISH_TARGET_NOT_ALLOWED, INVALID_STATUS, PENDING_OPERATION_EXISTS, STATE_CHANGED_AFTER_CONFIRMATION, CONFLICT_409, PARTIAL_FAILURE и др.).")
-                        .build())
-                .callHandler((exchange, request) -> {
-                    try {
-                        Map<String, Object> args = request.arguments();
-                        String pageId = getRequiredString(args, "page_id");
-                        UserConfirmationProvider provider = providerFactory.apply(exchange);
-                        var result = publicationService.publishDocument(pageId, provider);
-                        return success(mapper.writeValueAsString(result));
                     } catch (Exception e) {
                         return failure(e);
                     }
@@ -644,39 +601,18 @@ private static McpSchema.CallToolResult failure(Exception e) {
     }
 
 
-    static McpServerFeatures.SyncToolSpecification createSyncDocumentDraftTool(
-            DraftVersionSyncService draftVersionSyncService) {
-        ObjectMapper mapper = new ObjectMapper();
-        Map<String, Object> schema = Map.of(
-                "type", "object",
-                "properties", Map.of("page_id", Map.of("type", "string",
-                        "description", "Числовой ID управляемого документа в статусе draft")),
-                "required", List.of("page_id"));
-        return McpServerFeatures.SyncToolSpecification.builder()
-                .tool(McpSchema.Tool.builder("sync_document_draft", schema)
-                        .description("Синхронизирует currentPageVersion метаданных ai-document с фактической версией страницы Confluence. Разрешено только для управляемых документов в статусе draft без незавершённых операций. Поддерживает обычные черновики и рабочие копии; для рабочей копии дополнительно проверяет, что исходный опубликованный документ не изменился. Содержимое страницы не меняет; CAS без автоматических повторов.")
-                        .build())
-                .callHandler((exchange, request) -> {
-                    try {
-                        String pageId = getRequiredString(request.arguments(), "page_id");
-                        var result = draftVersionSyncService.sync(pageId);
-                        return success(mapper.writeValueAsString(result));
-                    } catch (Exception e) { return failure(e); }
-                }).build();
-    }
-
     static McpServerFeatures.SyncToolSpecification createCreateDocumentUpdateTool(
             DocumentUpdateService documentUpdateService) {
         ObjectMapper mapper = new ObjectMapper();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
-                        "source_page_id", Map.of("type", "string", "description", "ID опубликованного управляемого документа"),
+                        "source_page_id", Map.of("type", "string", "description", "ID существующей страницы Confluence, которую нужно обновить"),
                         "change_summary", Map.of("type", "string", "description", "Краткое описание планируемых изменений (1-4000 символов)")),
                 "required", List.of("source_page_id", "change_summary"));
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("create_document_update", schema)
-                        .description("Создаёт временную рабочую копию опубликованного управляемого документа в настроенной папке черновиков. Копирует заголовок и body.storage, фиксирует базовую версию и fingerprint содержимого основной страницы. Рабочая копия остаётся в статусе draft до применения. Перед публикацией рабочей копии синхронизируйте ручные правки через sync_document_draft. Вложения и метки не копируются.")
+                        .description("Создаёт рабочую копию существующей страницы в папке черновиков и сохраняет на ней минимальный baseline оригинала (ID, версия, заголовок и SHA-256 body.storage). Собственные статусы и метаданные оригинала не требуются. Вложения и метки не копируются.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
@@ -689,23 +625,23 @@ private static McpSchema.CallToolResult failure(Exception e) {
                 }).build();
     }
 
-    static McpServerFeatures.SyncToolSpecification createPublishDocumentUpdateTool(
+    static McpServerFeatures.SyncToolSpecification createApproveDocumentUpdateTool(
             DocumentUpdateService documentUpdateService,
             java.util.function.Function<McpSyncServerExchange, UserConfirmationProvider> providerFactory) {
         ObjectMapper mapper = new ObjectMapper();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of("working_page_id", Map.of("type", "string",
-                        "description", "ID рабочей копии в статусе draft, созданной create_document_update")),
+                        "description", "ID рабочей копии, созданной create_document_update")),
                 "required", List.of("working_page_id"));
         return McpServerFeatures.SyncToolSpecification.builder()
-                .tool(McpSchema.Tool.builder("publish_document_update", schema)
-                        .description("Применяет заголовок и body.storage рабочей копии в статусе draft к исходной опубликованной странице. Требует отдельного Elicitation-подтверждения. Проверяет исторический baseline и отклоняет изменения содержимого источника; перемещение родителя само по себе допустимо. PUT не передаёт ancestors. После проверки обновления рабочая копия перемещается в корзину Confluence. При неоднозначном результате или частичном сбое рабочая копия сохраняется.")
+                .tool(McpSchema.Tool.builder("approve_document_update", schema)
+                        .description("Применяет title и body.storage рабочей копии к исходной странице. Если оригинал изменился относительно baseline, запрашивает явное разрешение на полную замену. После подтверждения выполняет PUT с актуальной версией Confluence, не передаёт ancestors, проверяет результат и удаляет рабочую копию. Дополнительная проверка baseline после подтверждения не выполняется.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
                         String workingPageId = getRequiredString(request.arguments(), "working_page_id");
-                        var result = documentUpdateService.publishDocumentUpdate(workingPageId, providerFactory.apply(exchange));
+                        var result = documentUpdateService.approveDocumentUpdate(workingPageId, providerFactory.apply(exchange));
                         return success(mapper.writeValueAsString(result));
                     } catch (Exception e) { return failure(e); }
                 }).build();
@@ -718,11 +654,11 @@ private static McpSchema.CallToolResult failure(Exception e) {
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of("page_id", Map.of("type", "string",
-                        "description", "ID управляемого документа или рабочей копии в статусе draft")),
+                        "description", "ID обычного черновика или рабочей копии обновления")),
                 "required", List.of("page_id"));
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("discard_document_draft", schema)
-                        .description("Отменяет управляемый черновик или рабочую копию обновления. Перед удалением в корзину Confluence обязательно запрашивает явное подтверждение через MCP Elicitation. Для рабочей копии исходная опубликованная страница не изменяется. Не выполняет удаление при незавершённых операциях или изменении состояния после подтверждения." )
+                        .description("Удаляет страницу внутри настроенной иерархии черновиков после явного подтверждения через MCP Elicitation. Для рабочей копии исходная страница остаётся без изменений.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
@@ -733,34 +669,5 @@ private static McpSchema.CallToolResult failure(Exception e) {
                 }).build();
     }
 
-    static McpServerFeatures.SyncToolSpecification createGetDocumentMetadataTool(
-            DocumentCreationService documentCreationService) {
-        ObjectMapper mapper = new ObjectMapper();
-        Map<String, Object> schema = Map.of(
-                "type", "object",
-                "properties", Map.of(
-                        "page_id", Map.of("type", "string", "description", "Числовой ID страницы Confluence")
-                ),
-                "required", List.of("page_id")
-        );
 
-        return McpServerFeatures.SyncToolSpecification.builder()
-                .tool(McpSchema.Tool.builder("get_document_metadata", schema)
-                        .description("Читает метаданные управляемого документа, включая статус и информацию о незавершённых операциях. Возвращает JSON с полной информацией о состоянии документа. Для неуправляемых документов (без ai-document свойства) возвращает is_managed_document=false. При HTTP 401, 403, 429 и 5xx ошибках сохраняет исходные коды статусов.")
-                        .build())
-                .callHandler((exchange, request) -> {
-                    try {
-                        Map<String, Object> args = request.arguments();
-                        String pageId = getRequiredString(args, "page_id");
-
-                        // Читаем метаданные документа
-                        var metadata = documentCreationService.getDocumentMetadata(pageId);
-                        
-                        return success(mapper.writeValueAsString(metadata));
-                    } catch (Exception e) {
-                        return failure(e);
-                    }
-                })
-                .build();
-    }
 }

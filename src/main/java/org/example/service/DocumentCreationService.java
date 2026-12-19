@@ -2,7 +2,6 @@ package org.example.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceApiException;
 import org.example.ConfluenceGateway;
@@ -10,16 +9,10 @@ import org.example.model.ContentPropertyRecord;
 import org.example.model.CreateDocumentResult;
 
 import java.io.IOException;
-import java.time.Instant;
-import java.util.HashSet;
-import java.util.Set;
-import java.util.UUID;
 import java.util.regex.Pattern;
 
-/** Creates Confluence pages that participate in the managed AI-document lifecycle. */
+/** Creates ordinary Confluence pages from validated catalog templates. */
 public final class DocumentCreationService {
-    public static final String DOCUMENT_PROPERTY = "ai-document";
-    public static final String HISTORY_PROPERTY = "ai-document-status-history";
     public static final String TEMPLATE_PROPERTY = "ai-document-template";
     private static final Pattern TEMPLATE_TYPE = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
 
@@ -67,10 +60,8 @@ public final class DocumentCreationService {
 
         if (dryRun) {
             return new CreateDocumentResult(false, true, null, title.trim(), parent.spaceKey(),
-                    null, "draft", templatePageId, template.version(), null,
-                    false, false, null,
-                    "Validation successful. No page or metadata was created.", false,
-                    details("drafts_parent_id", parent.parentId(), "document_type", template.documentType()));
+                    null, null, null, "Validation successful. No page was created.", false,
+                    details("drafts_parent_id", parent.parentId()));
         }
 
         CreateDocumentResult verification = verifyTemplateUnchanged(
@@ -80,29 +71,17 @@ public final class DocumentCreationService {
             return verification;
         }
 
-        PageCreation created = createManagedPage(title, parent.spaceKey(), parent.parentId(), content,
+        PageCreation created = createPage(title, parent.spaceKey(), parent.parentId(), content,
                 templatePageId, template.version());
         if (created.error() != null) {
             return created.error();
         }
 
-        String now = Instant.now().toString();
-        String eventId = UUID.randomUUID().toString();
-        ObjectNode event = buildInitialEvent(now, eventId, created.pageVersion());
-        ObjectNode documentValue = buildDocumentMetadata(
-                event, template.documentType(), templatePageId, template.version(), created.pageVersion(), now);
-
-        CreateDocumentResult writeFailure = writeInitialProperties(
-                created.pageId(), title, parent.spaceKey(), created.pageVersion(),
-                templatePageId, template.version(), created.pageUrl(), event, documentValue, eventId);
-        if (writeFailure != null) {
-            return writeFailure;
-        }
-
+        // A newly created document is an ordinary Confluence page. MCP deliberately
+        // does not attach lifecycle, template-provenance or status-history properties.
         return new CreateDocumentResult(true, true, created.pageId(), title.trim(), parent.spaceKey(),
-                created.pageVersion(), "draft", templatePageId, template.version(), created.pageUrl(),
-                true, true, null, "Managed AI document created successfully.", false,
-                details("document_type", template.documentType(), "initial_event_id", eventId));
+                created.pageVersion(), created.pageUrl(), null,
+                "Confluence page created successfully.", false, details("drafts_parent_id", parent.parentId()));
     }
 
     /** Результат фазы: либо готовый ответ-ошибка, либо версия шаблона и тип документа. */
@@ -253,7 +232,7 @@ public final class DocumentCreationService {
         return null;
     }
 
-    private PageCreation createManagedPage(
+    private PageCreation createPage(
             String title, String spaceKey, String parentId, String content,
             String templatePageId, int actualTemplateVersion) {
         String pageId = null;
@@ -277,20 +256,16 @@ public final class DocumentCreationService {
             pageVersion = created.path("version").path("number").isInt()
                     ? created.path("version").path("number").intValue() : null;
             if (pageVersion == null || pageVersion < 1) {
-                return PageCreation.fail(partial(pageId, title, spaceKey, null, templatePageId,
-                        actualTemplateVersion, null, false, false,
-                        "PAGE_VERSION_UNAVAILABLE", new IOException(
+                return PageCreation.fail(partial(pageId, title, spaceKey, null, null, "PAGE_VERSION_UNAVAILABLE", new IOException(
                                 "The page was created, but Confluence did not return its version"),
-                        "extract_page_version", null));
+                        "extract_page_version"));
             }
             String webui = created.path("_links").path("webui").asText("");
             pageUrl = webui.isBlank() ? null : client.absoluteConfluenceUrl(webui);
         } catch (Exception e) {
             if (pageId != null && pageId.matches("\\d+")) {
-                return PageCreation.fail(partial(pageId, title, spaceKey, pageVersion, templatePageId,
-                        actualTemplateVersion, pageUrl, false, false,
-                        "PAGE_RESPONSE_PROCESSING_FAILED", e,
-                        "process_creation_response", null));
+                return PageCreation.fail(partial(pageId, title, spaceKey, pageVersion, pageUrl, "PAGE_RESPONSE_PROCESSING_FAILED", e,
+                        "process_creation_response"));
             }
             if (e instanceof ConfluenceApiException api && api.statusCode() < 500) {
                 // Детерминированный HTTP-отказ: страница не была создана.
@@ -307,103 +282,18 @@ public final class DocumentCreationService {
                             "failed_step", "create_page",
                             "drafts_parent_page_id", parentId,
                             "manual_check", "Wait at least the configured CONFLUENCE_REQUEST_TIMEOUT_SECONDS plus a margin, then list the child pages of drafts parent '"
-                                    + parentId + "' with get_page and check candidates with get_document_metadata for an exact title match '" + title.trim()
+                                    + parentId + "' with get_page and check candidates for an exact title match '" + title.trim()
                                     + "'. A retry is allowed only if no candidate exists; never retry when a candidate or ambiguity remains.")));
         }
         return PageCreation.ok(pageId, pageVersion, pageUrl);
     }
 
-    private ObjectNode buildInitialEvent(String now, String eventId, int pageVersion) {
-        ObjectNode event = mapper.createObjectNode();
-        event.put("eventId", eventId);
-        event.put("timestamp", now);
-        event.putNull("fromStatus");
-        event.put("toStatus", "draft");
-        event.put("actorType", "ai");
-        event.put("pageVersion", pageVersion);
-        return event;
-    }
-
-    private ObjectNode buildDocumentMetadata(
-            ObjectNode event, String documentType, String templatePageId, int actualTemplateVersion,
-            Integer pageVersion, String now) {
-        ObjectNode documentValue = mapper.createObjectNode();
-        documentValue.put("schemaVersion", 1);
-        documentValue.put("documentType", documentType);
-        documentValue.put("status", "draft");
-        documentValue.put("templatePageId", templatePageId);
-        documentValue.put("templatePageVersion", actualTemplateVersion);
-        documentValue.put("currentPageVersion", pageVersion);
-        documentValue.put("createdAt", now);
-        documentValue.put("updatedAt", now);
-        documentValue.set("pendingStatusEvent", event.deepCopy());
-        return documentValue;
-    }
-
-    private CreateDocumentResult writeInitialProperties(
-            String pageId, String title, String spaceKey, Integer pageVersion,
-            String templatePageId, int actualTemplateVersion, String pageUrl,
-            ObjectNode event, ObjectNode documentValue, String eventId) {
-        boolean metadataCreated = false;
-        boolean historyCreated = false;
-        try {
-            properties.create(pageId, DOCUMENT_PROPERTY, documentValue);
-            metadataCreated = true;
-        } catch (Exception e) {
-            preserveInterrupt(e);
-            return partial(pageId, title, spaceKey, pageVersion, templatePageId,
-                    actualTemplateVersion, pageUrl, false, false,
-                    "DOCUMENT_METADATA_CREATION_FAILED", e,
-                    "create_ai_document_property", null);
-        }
-
-        try {
-            ObjectNode historyValue = mapper.createObjectNode();
-            historyValue.put("schemaVersion", 1);
-            ArrayNode events = historyValue.putArray("events");
-            events.add(event.deepCopy());
-            properties.create(pageId, HISTORY_PROPERTY, historyValue);
-            historyCreated = true;
-        } catch (Exception e) {
-            preserveInterrupt(e);
-            return partial(pageId, title, spaceKey, pageVersion, templatePageId,
-                    actualTemplateVersion, pageUrl, metadataCreated, false,
-                    "DOCUMENT_HISTORY_CREATION_FAILED", e,
-                    "create_history_property", eventId);
-        }
-
-        try {
-            ContentPropertyRecord current = properties.get(pageId, DOCUMENT_PROPERTY);
-            JsonNode pending = current.value() == null ? null : current.value().get("pendingStatusEvent");
-            if (pending == null || !pending.isObject()
-                    || !eventId.equals(pending.path("eventId").asText())) {
-                throw new IOException("Refusing to clear pendingStatusEvent: marker is missing or belongs to another operation");
-            }
-            ObjectNode completed = (ObjectNode) current.value().deepCopy();
-            completed.remove("pendingStatusEvent");
-            properties.update(pageId, current, completed);
-        } catch (Exception e) {
-            preserveInterrupt(e);
-            return partial(pageId, title, spaceKey, pageVersion, templatePageId,
-                    actualTemplateVersion, pageUrl, metadataCreated, historyCreated,
-                    "DOCUMENT_PENDING_EVENT_CLEANUP_FAILED", e,
-                    "clear_pending_status_event", eventId);
-        }
-        return null;
-    }
-
     private CreateDocumentResult partial(String pageId, String title, String spaceKey,
-                                         Integer pageVersion, String templateId, Integer templateVersion,
-                                         String url, boolean metadataCreated, boolean historyCreated,
-                                         String code, Exception cause, String failedStep, String eventId) {
+                                         Integer pageVersion, String url, String code,
+                                         Exception cause, String failedStep) {
         ObjectNode details = this.details("recovery_required", true, "failed_step", failedStep);
-        if (eventId != null && !eventId.isBlank()) {
-            details.put("event_id", eventId);
-        }
         return new CreateDocumentResult(false, true, pageId, title.trim(), spaceKey,
-                pageVersion, "draft", templateId, templateVersion, url,
-                metadataCreated, historyCreated, code, safeMessage(cause), false,
-                details);
+                pageVersion, url, code, safeMessage(cause), false, details);
     }
 
     private JsonNode readPage(String pageId, String description) throws IOException, InterruptedException {
@@ -525,243 +415,11 @@ public final class DocumentCreationService {
                                               String title, String spaceKey,
                                               String templateId, Integer templateVersion, Object details) {
         return new CreateDocumentResult(false, false, null, title == null ? null : title.trim(),
-                spaceKey, null, null, templateId, templateVersion, null,
-                false, false, code, message, retryable, details);
+                spaceKey, null, null, code, message, retryable, details);
     }
     
-    /**
-     * Получает метаданные документа по ID страницы
-     */
-    public JsonNode getDocumentMetadata(String pageId) throws IOException, InterruptedException {
-        try {
-            // Сначала читаем саму страницу для проверки доступности (для HTTP 404 на странице)
-            String pageJson;
-            try {
-                pageJson = client.getPage(pageId);
-            } catch (ConfluenceApiException e) {
-                if (e.statusCode() == 404) {
-                    // HTTP 404 при чтении страницы означает, что страница не существует
-                    // Это должна быть ошибка, а не результат is_managed_document: false
-                    throw e;
-                }
-                // Для других HTTP ошибок (включая 401, 403, 429, 500 и т.д.) пробрасываем дальше
-                throw e;
-            }
-            
-            JsonNode page = mapper.readTree(pageJson);
-            int actualPageVersion = requiredPageVersion(page, "page");
-            
-            // Затем читаем свойство ai-document
-            ContentPropertyRecord documentProperty;
-            try {
-                documentProperty = properties.get(pageId, DOCUMENT_PROPERTY);
-            } catch (ConfluenceApiException e) {
-                if (e.statusCode() == 404) {
-                    // HTTP 404 при чтении свойства ai-document означает отсутствие метаданных
-                    // Это значит страница существует, но не является управляемым документом
-                    ObjectNode result = mapper.createObjectNode();
-                    result.put("page_id", pageId);
-                    result.put("is_managed_document", false);
-                    return result;
-                }
-                // Для других HTTP ошибок (включая 401, 403, 429, 500 и т.д.) пробрасываем дальше
-                throw e;
-            } catch (IOException e) {
-                // Если возникла ошибка при чтении свойства (например, некорректный JSON), 
-                // это должна быть ошибка, а не результат is_managed_document: false
-                throw e;
-            }
-            
-            // Валидация метаданных документа - если валидация проваливается, должно бросаться IOException
-            DocumentMetadataValidator.validate(documentProperty.value());
-
-            // Проверка согласованности ai-document и ai-document-status-history (§6/§7):
-            // незавершённый переход (pending-событие вне истории) — структурированная
-            // диагностика в ответе, а не исключение; остальные несогласованности — IOException.
-            HistoryConsistencyCheck history = checkHistoryConsistency(pageId, documentProperty.value());
-            
-            // Создаем объект с информацией о состоянии документа согласно контракту v1
-            ObjectNode result = mapper.createObjectNode();
-            result.put("page_id", pageId);
-            result.set("document_metadata", documentProperty.value());
-            
-            // Незавершённые операции уже валидированы в validateDocumentMetadata; при наличии возвращаем их в ответе
-            JsonNode pendingStatusEvent = documentProperty.value().get("pendingStatusEvent");
-            JsonNode pendingPublication = documentProperty.value().get("pendingPublication");
-            JsonNode pendingUpdate = documentProperty.value().get("pendingUpdate");
-            
-            if (pendingStatusEvent != null) {
-                result.set("pending_status_event", pendingStatusEvent);
-            }
-            
-            if (pendingPublication != null) {
-                result.set("pending_publication", pendingPublication);
-            }
-            if (pendingUpdate != null) {
-                result.set("pending_update", pendingUpdate);
-            }
-            
-            // Проверяем согласованность версий
-            JsonNode currentPageVersion = documentProperty.value().get("currentPageVersion");
-            boolean versionConsistent = false;
-            if (currentPageVersion != null && currentPageVersion.isInt()) {
-                int metadataPageVersion = currentPageVersion.intValue();
-                versionConsistent = metadataPageVersion == actualPageVersion;
-            }
-            
-            result.put("version_consistent", versionConsistent);
-            
-            // Проверяем статус документа
-            JsonNode status = documentProperty.value().get("status");
-            if (status != null && !status.isNull()) {
-                result.put("status", status.asText());
-            } else {
-                result.putNull("status");
-            }
-            
-            // Обязательно возвращаем is_managed_document=true для управляемых документов
-            result.put("is_managed_document", true);
-
-            // §7: согласованность истории — только при наличии оснований (история существует,
-            // непуста и все проверки пройдены); незавершённый переход — диагностика, а не исключение.
-            if (history.consistent() != null) {
-                result.put("history_consistent", history.consistent());
-            }
-            if (history.diagnostic() != null) {
-                ArrayNode diagnostics = result.putArray("diagnostics");
-                diagnostics.add(history.diagnostic());
-            }
-
-            return result;
-        } catch (ConfluenceApiException e) {
-            // Все ConfluenceApiException пробрасываются без преобразования, независимо от HTTP-кода
-            throw e;
-        } catch (IOException e) {
-            // Для других IOException пробрасываем дальше
-            throw e;
-        }
-    }
-
-    /**
-     * Вспомогательный метод для тестирования - возвращает клиент для доступа к createdProperties
-     */
     public ConfluenceGateway getClient() {
         return client;
-    }
-
-    /**
-     * Результат проверки согласованности истории (§6/§7):
-     * consistent=true — история существует, непуста и все проверки пройдены;
-     * consistent=false + diagnostic — незавершённый переход: pendingStatusEvent есть,
-     * но его eventId отсутствует в истории (отчитывается диагностикой, а не исключением);
-     * consistent=null — история отсутствует или пуста при отсутствии pending-события:
-     * оснований для вывода о согласованности нет, поле history_consistent опускается.
-     */
-    private record HistoryConsistencyCheck(Boolean consistent, JsonNode diagnostic) {
-        static final HistoryConsistencyCheck CONSISTENT = new HistoryConsistencyCheck(Boolean.TRUE, null);
-        static final HistoryConsistencyCheck UNVERIFIED = new HistoryConsistencyCheck(null, null);
-
-        static HistoryConsistencyCheck incomplete(JsonNode diagnostic) {
-            return new HistoryConsistencyCheck(Boolean.FALSE, diagnostic);
-        }
-    }
-
-    private HistoryConsistencyCheck checkHistoryConsistency(String pageId, JsonNode metadata)
-            throws IOException, InterruptedException {
-        JsonNode events = readHistoryEvents(pageId, metadata.path("status").asText());
-
-        if (events != null && !events.isEmpty()) {
-            // §6.1/§7: запись события «без дубликата» — повторный eventId в истории
-            // является диагностической ошибкой согласованности.
-            Set<String> seenEventIds = new HashSet<>();
-            for (JsonNode event : events) {
-                JsonNode eventId = event.path("eventId");
-                if (!eventId.isTextual()) {
-                    continue; // записи без корректного eventId проверяются другими правилами
-                }
-                if (!seenEventIds.add(eventId.textValue())) {
-                    throw new IOException("Invalid document metadata: status history contains duplicate eventId '"
-                            + eventId.textValue() + "'");
-                }
-            }
-
-            JsonNode lastEvent = events.get(events.size() - 1);
-            if (!lastEvent.isObject()) {
-                throw new IOException("Invalid document metadata: last status history event must be a JSON object");
-            }
-            JsonNode toStatus = lastEvent.get("toStatus");
-            if (toStatus == null || !toStatus.isTextual()) {
-                throw new IOException(
-                        "Invalid document metadata: last status history event is missing a valid 'toStatus' string");
-            }
-            String currentStatus = metadata.path("status").asText();
-            if (!currentStatus.equals(toStatus.textValue())) {
-                throw new IOException("Invalid document metadata: last status history event toStatus '"
-                        + toStatus.textValue() + "' does not match current status '" + currentStatus + "'");
-            }
-
-            JsonNode pending = metadata.get("pendingStatusEvent");
-            if (pending == null) {
-                return HistoryConsistencyCheck.CONSISTENT;
-            }
-            String eventId = pending.path("eventId").textValue();
-            for (JsonNode event : events) {
-                if (event.isObject() && eventId.equals(event.path("eventId").asText())) {
-                    // Событие записано в историю — согласованность подтверждена; само наличие
-                    // pending-поля описывается полем pending_status_event ответа (§7).
-                    return HistoryConsistencyCheck.CONSISTENT;
-                }
-            }
-            // §6.1/§7: переход не завершён на этапе записи события в историю —
-            // структурированная диагностика вместо исключения, восстановление только вручную.
-            return HistoryConsistencyCheck.incomplete(pendingEventDiagnostic(eventId));
-        }
-
-        JsonNode pending = metadata.get("pendingStatusEvent");
-        if (pending == null) {
-            // История отсутствует или пуста и незавершённого перехода нет:
-            // оснований для history_consistent=true нет — поле опускается.
-            return HistoryConsistencyCheck.UNVERIFIED;
-        }
-        return HistoryConsistencyCheck.incomplete(pendingEventDiagnostic(pending.path("eventId").textValue()));
-    }
-
-    /**
-     * Диагностика незавершённого перехода статуса (§6.1/§7): eventId из pendingStatusEvent
-     * отсутствует в ai-document-status-history — восстановление выполняется вручную,
-     * повторная запись события возможна только после проверки наличия eventId, без дубликата.
-     */
-    private ObjectNode pendingEventDiagnostic(String eventId) {
-        ObjectNode diagnostic = mapper.createObjectNode();
-        diagnostic.put("code", "PENDING_EVENT_NOT_IN_HISTORY");
-        diagnostic.put("event_id", eventId);
-        diagnostic.put("recovery_required", true);
-        diagnostic.put("message", "pendingStatusEvent.eventId '" + eventId
-                + "' is not present in ai-document-status-history: the status transition was left incomplete. "
-                + "No automatic recovery is performed; resolution must be done manually.");
-        diagnostic.put("manual_check", "Inspect the actual page state and both content properties (ai-document, "
-                + "ai-document-status-history). Re-writing the history event with this eventId is allowed only after "
-                + "confirming it is absent - never create a duplicate or blindly repeat the transition.");
-        return diagnostic;
-    }
-
-    /**
-     * Читает ai-document-status-history и возвращает массив 'events'; null, если
-     * свойства нет (HTTP 404). Сломанная структура контейнера (§6) — IOException.
-     */
-    private JsonNode readHistoryEvents(String pageId, String currentStatus) throws IOException, InterruptedException {
-        ContentPropertyRecord record;
-        try {
-            record = properties.get(pageId, HISTORY_PROPERTY);
-        } catch (ConfluenceApiException e) {
-            if (e.statusCode() == 404) {
-                return null; // свойства истории нет — история отсутствует
-            }
-            throw e;
-        }
-
-        StatusHistoryValidator.validate(record.value(), currentStatus);
-        return record.value().get("events");
     }
 
 }

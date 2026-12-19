@@ -15,29 +15,43 @@ class ConfluenceUpdatePageIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")
-    void createsUpdatesAndReadsBackPageWithIncrementedVersion() throws Exception {
+    void createsUpdatesReadsBackAndCleansPage() throws Exception {
         ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
         PageService service = new PageService(client, requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID"));
         String suffix = Long.toString(System.currentTimeMillis());
         String title = "MCP update integration test " + suffix;
         String initialContent = "<p>Initial integration content " + suffix + "</p>";
         String updatedContent = "<p>Updated integration content " + suffix + "</p>";
+        String pageId = null;
+        boolean verified = false;
+        try {
+            var created = service.createPage(title, initialContent, false);
+            assertTrue(created.created()); assertNotNull(created.id());
+            pageId = created.id();
+            assertNotNull(created.version(), "Confluence should return the initial page version");
+            var updated = service.updatePage(pageId, null, updatedContent, false);
+            assertTrue(updated.updated()); assertEquals(pageId, updated.pageId());
+            assertEquals(created.version() + 1, updated.version());
+            JsonNode page = mapper.readTree(client.getPage(pageId));
+            assertEquals(pageId, page.path("id").asText());
+            assertEquals(updated.version().intValue(), page.path("version").path("number").asInt());
+            assertEquals(title, page.path("title").asText());
+            assertTrue(page.path("body").path("storage").path("value").asText().contains(updatedContent));
+            verified = true;
+        } finally {
+            cleanup(client, pageId, verified);
+        }
+    }
 
-        var created = service.createPage(title, initialContent, false);
-        assertTrue(created.created());
-        assertNotNull(created.id());
-        assertNotNull(created.version(), "Confluence should return the initial page version");
-
-        var updated = service.updatePage(created.id(), null, updatedContent, false);
-        assertTrue(updated.updated());
-        assertEquals(created.id(), updated.pageId());
-        assertEquals(created.version() + 1, updated.version());
-
-        JsonNode page = mapper.readTree(client.getPage(created.id()));
-        assertEquals(created.id(), page.path("id").asText());
-        assertEquals(updated.version().intValue(), page.path("version").path("number").asInt());
-        assertEquals(title, page.path("title").asText());
-        assertTrue(page.path("body").path("storage").path("value").asText().contains(updatedContent));
+    private static void cleanup(ConfluenceClient client, String pageId, boolean verified) throws Exception {
+        if (pageId == null) return;
+        if (!verified) {
+            System.err.println("ConfluenceUpdatePageIntegrationTest retained page for diagnosis: page_id=" + pageId);
+            return;
+        }
+        client.deletePage(pageId);
+        try { client.getPage(pageId); fail("Expected successful test page to be deleted"); }
+        catch (ConfluenceApiException e) { assertEquals(404, e.statusCode()); }
     }
 
     private static String requiredEnv(String name) {

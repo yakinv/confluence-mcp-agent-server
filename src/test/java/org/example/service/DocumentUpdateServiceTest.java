@@ -3,6 +3,7 @@ package org.example.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.example.ConfluenceApiException;
 import org.example.ConfluenceGateway;
 import org.example.confirmation.ConfirmationOutcome;
 import org.example.confirmation.ConfirmationRequest;
@@ -12,10 +13,14 @@ import org.example.model.DocumentUpdateResult;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.time.Instant;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -25,252 +30,218 @@ class DocumentUpdateServiceTest {
     private static final String DRAFTS = "99";
 
     @Test
-    void validatesPendingUpdateMarkerAndRejectsMalformedOwnershipFields() throws Exception {
-        FakeGateway gw = new FakeGateway();
-        gw.addPage(SOURCE, "Published specification", "<p>v1</p>", 5, "20", "DOC");
-        gw.addPublishedMetadata(SOURCE, 5);
-        ObjectNode doc = (ObjectNode) gw.property(SOURCE, "ai-document");
-        ObjectNode pending = doc.putObject("pendingUpdate");
-        pending.put("operationId", UUID.randomUUID().toString());
-        pending.put("eventId", UUID.randomUUID().toString());
-        pending.put("updateId", UUID.randomUUID().toString());
-        pending.put("sourcePageVersion", 5);
-        pending.put("workingPageId", "200");
-        pending.put("startedAt", Instant.now().toString());
-        DocumentMetadataValidator.validate(doc);
-        pending.put("eventId", "not-a-uuid");
-        assertThrows(IOException.class, () -> DocumentMetadataValidator.validate(doc));
+    void createsWorkingCopyWithOnlyMinimalBaselineProperty() throws Exception {
+        FakeGateway gw = prepared();
+        JsonNode baseline = gw.property("200", "ai-document-update");
+        assertEquals(4, baseline.size());
+        assertEquals(SOURCE, baseline.path("sourcePageId").asText());
+        assertEquals(5, baseline.path("sourcePageVersion").asInt());
+        assertEquals("Source title", baseline.path("sourceTitle").asText());
+        assertEquals(sha256("<p>source</p>"), baseline.path("sourceContentSha256").asText());
+        assertFalse(gw.hasProperty(SOURCE, "ai-document"));
+        assertFalse(gw.hasProperty("200", "ai-document"));
+        assertFalse(gw.hasProperty("200", "ai-document-status-history"));
+        assertEquals("Source title [рабочая копия]", gw.page("200").path("title").asText());
     }
 
     @Test
-    void createsWorkingCopyAndCapturesActualSourceVersionEvenWhenMetadataVersionIsStale() throws Exception {
-        FakeGateway gw = new FakeGateway();
-        gw.addPage(SOURCE, "Published specification", "<p>v1</p>", 5, "20", "DOC");
-        gw.addPage(DRAFTS, "Drafts", "<p>drafts</p>", 1, null, "DOC");
-        gw.addPublishedMetadata(SOURCE, 4); // A manual Confluence move may have advanced the page version.
-        gw.addHistoricalSnapshot(SOURCE, 4);
-
-        DocumentUpdateResult result = service(gw).createDocumentUpdate(SOURCE, "Add a new capability");
-
+    void appliesEditedCopyAndPreservesCurrentParent() throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit("200", "Updated title", "<p>updated</p>");
+        gw.moveParent(SOURCE, "31"); // a move changes page version, not content
+        AtomicInteger prompts = new AtomicInteger();
+        DocumentUpdateResult result = service(gw).approveDocumentUpdate("200", request -> {
+            prompts.incrementAndGet();
+            assertEquals("approve_document_update", request.operationType());
+            return confirmed();
+        });
         assertTrue(result.success(), result.error_message());
-        assertEquals("OK", result.code());
-        assertEquals("200", result.working_page_id());
-        JsonNode update = gw.property("200", "ai-document-update");
-        assertEquals(5, update.path("sourcePageVersion").asInt());
-        assertEquals(5, gw.property(SOURCE, "ai-document").path("currentPageVersion").asInt());
-        assertEquals("Published specification", update.path("sourceTitle").asText());
-        assertEquals(gw.page("200").path("title").asText(), update.path("workingCopyInitialTitle").asText());
-        assertNotEquals("Published specification", gw.page("200").path("title").asText(),
-                "The working copy must have a unique title in the same Confluence space");
-        assertEquals("<p>v1</p>", gw.page("200").path("body").path("storage").path("value").asText());
-        assertEquals("draft", gw.property("200", "ai-document").path("status").asText());
-    }
-
-    @Test
-    void acceptsManualPublishedContentAsNewBaselineWhenCreatingCopy() throws Exception {
-        FakeGateway gw = new FakeGateway();
-        gw.addPage(SOURCE, "Edited outside workflow", "<p>unapproved</p>", 5, "20", "DOC");
-        gw.addPage(DRAFTS, "Drafts", "<p>drafts</p>", 1, null, "DOC");
-        gw.addPublishedMetadata(SOURCE, 4);
-        ObjectNode historical = gw.pages.get(SOURCE).deepCopy();
-        historical.put("title", "Published specification");
-        ((ObjectNode) historical.path("body").path("storage")).put("value", "<p>previous</p>");
-        ((ObjectNode) historical.path("version")).put("number", 4);
-        gw.history.computeIfAbsent(SOURCE, k -> new HashMap<>()).put("4", historical);
-        DocumentUpdateResult result = service(gw).createDocumentUpdate(SOURCE, "New requirement");
-        assertTrue(result.success(), result.error_message());
-        assertEquals("OK", result.code());
-        assertTrue(gw.pages.containsKey("200"));
-        assertEquals(5, gw.property(SOURCE, "ai-document").path("currentPageVersion").asInt());
-        assertEquals("Edited outside workflow", gw.property("200", "ai-document-update").path("sourceTitle").asText());
-    }
-
-    @Test
-    void appliesDraftCopyAfterParentOnlyMoveAndPreservesCurrentParent() throws Exception {
-        FakeGateway gw = preparedGateway();
-        // Simulate an ordinary Confluence move after working-copy creation: version changes, content does not.
-        gw.moveParent(SOURCE, "30");
-        DocumentUpdateService service = service(gw);
-        DocumentUpdateResult result = service.publishDocumentUpdate("200", confirmed());
-
-        assertTrue(result.success(), result.error_message());
-        assertEquals("OK", result.code());
-        assertTrue(result.applied());
-        assertTrue(result.working_copy_deleted());
-        assertEquals("30", gw.page(SOURCE).path("ancestors").get(0).path("id").asText());
-        assertEquals("Updated specification", gw.page(SOURCE).path("title").asText());
-        assertEquals("<p>v2</p>", gw.page(SOURCE).path("body").path("storage").path("value").asText());
+        assertEquals(1, prompts.get());
         assertEquals(7, gw.page(SOURCE).path("version").path("number").asInt());
-        assertEquals(7, gw.property(SOURCE, "ai-document").path("currentPageVersion").asInt());
-        assertFalse(gw.property(SOURCE, "ai-document").has("pendingUpdate"));
+        assertEquals("Updated title", gw.page(SOURCE).path("title").asText());
+        assertEquals("<p>updated</p>", body(gw.page(SOURCE)));
+        assertEquals("31", gw.page(SOURCE).path("ancestors").get(0).path("id").asText());
         assertTrue(gw.trashed.contains("200"));
-        assertEquals("content_update", gw.property(SOURCE, "ai-document-status-history")
-                .path("events").get(3).path("eventType").asText());
     }
 
-
     @Test
-    void restoresSourceTitleWhenTechnicalWorkingCopyTitleWasNotEdited() throws Exception {
-        FakeGateway gw = preparedGateway();
-        String initialWorkingTitle = gw.property("200", "ai-document-update")
-                .path("workingCopyInitialTitle").asText();
-        gw.pages.get("200").put("title", initialWorkingTitle);
-
-        DocumentUpdateResult result = service(gw).publishDocumentUpdate("200", confirmed());
-
+    void changedSourceRequiresOneExplicitOverwriteConfirmation() throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit("200", "Replacement", "<p>from copy</p>");
+        gw.edit(SOURCE, "Someone changed source", "<p>external</p>");
+        AtomicInteger prompts = new AtomicInteger();
+        DocumentUpdateResult result = service(gw).approveDocumentUpdate("200", request -> {
+            prompts.incrementAndGet();
+            assertEquals("approve_document_update_overwrite", request.operationType());
+            assertTrue(request.consequences().stream().anyMatch(x -> x.contains("будут потеряны")));
+            return confirmed();
+        });
         assertTrue(result.success(), result.error_message());
-        assertEquals("Published specification", gw.page(SOURCE).path("title").asText());
+        assertEquals(1, prompts.get(), "Overwrite approval is the only confirmation request");
+        assertEquals("Replacement", gw.page(SOURCE).path("title").asText());
+        assertEquals("<p>from copy</p>", body(gw.page(SOURCE)));
+        assertTrue(gw.trashed.contains("200"));
     }
 
     @Test
-    void rejectsSourceContentChangeWithoutWritingOrDeletingWorkingCopy() throws Exception {
-        FakeGateway gw = preparedGateway();
-        gw.editContent(SOURCE, "Someone else's change", "<p>external</p>");
-        DocumentUpdateResult result = service(gw).publishDocumentUpdate("200", confirmed());
-
-        assertFalse(result.success());
-        assertEquals("SOURCE_CONTENT_CHANGED", result.code());
-        assertEquals("Someone else's change", gw.page(SOURCE).path("title").asText());
-        assertFalse(gw.trashed.contains("200"));
-        assertEquals(0, gw.updatePageCalls);
-        assertFalse(gw.property(SOURCE, "ai-document").has("pendingUpdate"));
+    void overwriteApprovalReplacesChangedSourceEvenWhenWorkingCopyWasNotEdited() throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit(SOURCE, "External", "<p>external</p>");
+        DocumentUpdateResult result = service(gw).approveDocumentUpdate("200", request -> {
+            assertEquals("approve_document_update_overwrite", request.operationType());
+            return confirmed();
+        });
+        assertTrue(result.success(), result.error_message());
+        assertTrue(result.applied());
+        assertEquals("Source title", gw.page(SOURCE).path("title").asText());
+        assertEquals("<p>source</p>", body(gw.page(SOURCE)));
+        assertTrue(gw.trashed.contains("200"));
     }
 
     @Test
-    void declineDoesNotWriteOrDelete() throws Exception {
-        FakeGateway gw = preparedGateway();
-        DocumentUpdateResult result = service(gw).publishDocumentUpdate("200", req -> ConfirmationResult.of(ConfirmationOutcome.DECLINED_BY_USER));
+    void decliningOverwriteLeavesBothPagesUntouched() throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit("200", "Replacement", "<p>from copy</p>");
+        gw.edit(SOURCE, "External", "<p>external</p>");
+        int version = version(gw.page(SOURCE));
+        DocumentUpdateResult result = service(gw).approveDocumentUpdate("200",
+                request -> ConfirmationResult.of(ConfirmationOutcome.DECLINED_BY_USER));
         assertFalse(result.success());
         assertEquals("DECLINED_BY_USER", result.code());
-        assertEquals("Published specification", gw.page(SOURCE).path("title").asText());
-        assertEquals(0, gw.updatePageCalls);
+        assertEquals(version, version(gw.page(SOURCE)));
+        assertEquals("External", gw.page(SOURCE).path("title").asText());
         assertFalse(gw.trashed.contains("200"));
     }
 
     @Test
-    void allowsParentMoveWhileConfirmationDialogIsOpen() throws Exception {
-        FakeGateway gw = preparedGateway();
-        UserConfirmationProvider provider = request -> {
-            gw.moveParent(SOURCE, "31");
-            return ConfirmationResult.of(ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
-        };
-        DocumentUpdateResult result = service(gw).publishDocumentUpdate("200", provider);
+    void alreadyAppliedUpdateSkipsPutAndOnlyDeletesCopy() throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit("200", "Updated", "<p>updated</p>");
+        gw.edit(SOURCE, "Updated", "<p>updated</p>");
+        int before = gw.updatePageCalls;
+        DocumentUpdateResult result = service(gw).approveDocumentUpdate("200", request -> {
+            fail("Already-applied update must not ask for confirmation again");
+            return confirmed();
+        });
         assertTrue(result.success(), result.error_message());
-        assertEquals("31", gw.page(SOURCE).path("ancestors").get(0).path("id").asText());
+        assertEquals(before, gw.updatePageCalls);
+        assertTrue(gw.trashed.contains("200"));
     }
 
     @Test
-    void rejectsWorkingCopyChangeDuringConfirmation() throws Exception {
-        FakeGateway gw = preparedGateway();
-        UserConfirmationProvider provider = request -> {
-            gw.editContent("200", "Tampered copy", "<p>tampered</p>");
-            return ConfirmationResult.of(ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
-        };
-        DocumentUpdateResult result = service(gw).publishDocumentUpdate("200", provider);
-        assertFalse(result.success());
-        assertEquals("STATE_CHANGED_AFTER_CONFIRMATION", result.code());
+    void unchangedWorkingCopyIsConfirmedNoOp() throws Exception {
+        FakeGateway gw = prepared();
+        int beforeVersion = version(gw.page(SOURCE));
+        DocumentUpdateResult result = service(gw).approveDocumentUpdate("200", request -> confirmed());
+        assertTrue(result.success(), result.error_message());
+        assertFalse(result.applied());
+        assertEquals(beforeVersion, version(gw.page(SOURCE)));
         assertEquals(0, gw.updatePageCalls);
-        assertFalse(gw.trashed.contains("200"));
+        assertTrue(gw.trashed.contains("200"));
     }
 
     @Test
-    void cleanupFailureReportsAppliedButRetainsWorkingCopy() throws Exception {
-        FakeGateway gw = preparedGateway();
+    void failedCleanupRetainsCopyAfterVerifiedUpdate() throws Exception {
+        FakeGateway gw = prepared();
+        gw.edit("200", "Updated", "<p>updated</p>");
         gw.failDelete = true;
-        DocumentUpdateResult result = service(gw).publishDocumentUpdate("200", confirmed());
+        DocumentUpdateResult result = service(gw).approveDocumentUpdate("200", request -> confirmed());
         assertFalse(result.success());
         assertEquals("APPLIED_CLEANUP_FAILED", result.code());
         assertTrue(result.applied());
-        assertFalse(result.working_copy_deleted());
-        assertEquals("Updated specification", gw.page(SOURCE).path("title").asText());
+        assertEquals("Updated", gw.page(SOURCE).path("title").asText());
+        assertFalse(gw.trashed.contains("200"));
     }
 
-    private static DocumentUpdateService service(FakeGateway gw) {
-        return new DocumentUpdateService(gw, DRAFTS);
-    }
-
-    private static UserConfirmationProvider confirmed() {
-        return request -> ConfirmationResult.of(ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
-    }
-
-    private static FakeGateway preparedGateway() throws Exception {
+    private static FakeGateway prepared() throws Exception {
         FakeGateway gw = new FakeGateway();
-        gw.addPage(SOURCE, "Published specification", "<p>v1</p>", 5, "20", "DOC");
+        gw.addPage(SOURCE, "Source title", "<p>source</p>", 5, "20", "DOC");
         gw.addPage(DRAFTS, "Drafts", "<p>drafts</p>", 1, null, "DOC");
-        gw.addPublishedMetadata(SOURCE, 5);
-        DocumentUpdateResult created = service(gw).createDocumentUpdate(SOURCE, "Add a new capability");
+        DocumentUpdateResult created = service(gw).createDocumentUpdate(SOURCE, "Add a capability");
         assertTrue(created.success(), created.error_message());
-        // Simulate the agent/user editing the draft working copy in Confluence UI,
-        // followed by sync_document_draft updating currentPageVersion.
-        gw.editWorkingCopy("200", "Updated specification", "<p>v2</p>");
-        ObjectNode workingDoc = (ObjectNode) gw.property("200", "ai-document");
-        workingDoc.put("currentPageVersion", 2);
-        gw.replaceProperty("200", "ai-document", workingDoc);
         return gw;
+    }
+
+    private static DocumentUpdateService service(FakeGateway gw) { return new DocumentUpdateService(gw, DRAFTS); }
+    private static ConfirmationResult confirmed() {
+        return ConfirmationResult.of(ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
+    }
+    private static String body(JsonNode page) { return page.path("body").path("storage").path("value").asText(); }
+    private static int version(JsonNode page) { return page.path("version").path("number").asInt(); }
+    private static String sha256(String value) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
     }
 
     private static final class FakeGateway implements ConfluenceGateway {
         final Map<String, ObjectNode> pages = new HashMap<>();
         final Map<String, Map<String, ObjectNode>> props = new HashMap<>();
-        final Map<String, Map<String, ObjectNode>> history = new HashMap<>();
         final java.util.Set<String> trashed = new java.util.HashSet<>();
         int nextId = 200;
         int updatePageCalls;
         boolean failDelete;
 
         void addPage(String id, String title, String body, int version, String parent, String space) {
-            ObjectNode page = M.createObjectNode(); page.put("id", id); page.put("type", "page"); page.put("title", title);
+            ObjectNode page = M.createObjectNode();
+            page.put("id", id); page.put("type", "page"); page.put("title", title);
             page.putObject("space").put("key", space); page.putObject("version").put("number", version);
             page.putObject("body").putObject("storage").put("value", body).put("representation", "storage");
             if (parent != null) page.putArray("ancestors").addObject().put("id", parent);
-            pages.put(id, page); snapshot(id);
+            pages.put(id, page);
         }
-        void addHistoricalSnapshot(String id, int version) {
-            ObjectNode historical = pages.get(id).deepCopy();
-            ((ObjectNode) historical.path("version")).put("number", version);
-            history.computeIfAbsent(id, k -> new HashMap<>()).put(String.valueOf(version), historical);
+        void edit(String id, String title, String body) {
+            ObjectNode page = pages.get(id); page.put("title", title);
+            ((ObjectNode) page.path("body").path("storage")).put("value", body);
+            ((ObjectNode) page.path("version")).put("number", version(page) + 1);
         }
-        void addPublishedMetadata(String id, int metadataVersion) throws Exception {
-            ObjectNode doc = M.createObjectNode(); doc.put("schemaVersion", 1); doc.put("documentType", "feature-description");
-            doc.put("status", "published"); doc.put("templatePageId", "10"); doc.put("templatePageVersion", 1);
-            doc.put("currentPageVersion", metadataVersion);
-            doc.put("publishedAt", Instant.parse("2026-01-02T00:00:00Z").toString());
-            doc.put("createdAt", Instant.parse("2026-01-01T00:00:00Z").toString());
-            doc.put("updatedAt", Instant.parse("2026-01-02T00:00:00Z").toString());
-            putProperty(id, "ai-document", doc);
-            ObjectNode hist = M.createObjectNode(); hist.put("schemaVersion", 1);
-            var events = hist.putArray("events");
-            events.add(event(null, "draft", 1));
-            events.add(event("draft", "review", 2));
-            events.add(event("review", "published", metadataVersion));
-            putProperty(id, "ai-document-status-history", hist);
+        void moveParent(String id, String parent) {
+            ObjectNode page = pages.get(id); page.putArray("ancestors").addObject().put("id", parent);
+            ((ObjectNode) page.path("version")).put("number", version(page) + 1);
         }
-        ObjectNode event(String from, String to, int version) {
-            ObjectNode e=M.createObjectNode(); e.put("eventId", UUID.randomUUID().toString()); e.put("timestamp", Instant.now().toString());
-            e.put("fromStatus", from); e.put("toStatus", to); e.put("actorType", "user-confirmed"); e.put("pageVersion", version); return e;
-        }
-        void putProperty(String id, String key, ObjectNode value) {
-            ObjectNode p=M.createObjectNode(); p.put("id", String.valueOf(props.values().stream().mapToInt(Map::size).sum()+1));
-            p.put("key", key); p.putObject("version").put("number", 1); p.set("value", value.deepCopy());
-            props.computeIfAbsent(id,k->new HashMap<>()).put(key,p);
-        }
-        void replaceProperty(String id,String key,ObjectNode value) { ObjectNode p=props.get(id).get(key); p.set("value",value.deepCopy()); ((ObjectNode)p.path("version")).put("number",p.path("version").path("number").asInt()+1); }
-        JsonNode property(String id,String key) { return props.get(id).get(key).path("value"); }
+        boolean hasProperty(String id, String key) { return props.getOrDefault(id, Map.of()).containsKey(key); }
         JsonNode page(String id) { return pages.get(id); }
-        void editWorkingCopy(String id,String title,String body) { ObjectNode p=pages.get(id); p.put("title",title); ((ObjectNode)p.path("body").path("storage")).put("value",body); ((ObjectNode)p.path("version")).put("number",2); snapshot(id); }
-        void editContent(String id,String title,String body) { ObjectNode p=pages.get(id); p.put("title",title); ((ObjectNode)p.path("body").path("storage")).put("value",body); ((ObjectNode)p.path("version")).put("number",p.path("version").path("number").asInt()+1); snapshot(id); }
-        void moveParent(String id,String parent) { ObjectNode p=pages.get(id); p.putArray("ancestors").addObject().put("id",parent); ((ObjectNode)p.path("version")).put("number",p.path("version").path("number").asInt()+1); snapshot(id); }
-        void snapshot(String id) { if (pages.containsKey(id)) history.computeIfAbsent(id,k->new HashMap<>()).put(String.valueOf(pages.get(id).path("version").path("number").asInt()), pages.get(id).deepCopy()); }
-        @Override public String getPage(String id) throws IOException { if (trashed.contains(id) || !pages.containsKey(id)) throw new org.example.ConfluenceApiException(404); return M.writeValueAsString(pages.get(id)); }
-        @Override public String getPageVersion(String id,int version) throws IOException { ObjectNode p=history.getOrDefault(id,Map.of()).get(String.valueOf(version)); if(p==null) throw new IOException("historical version not found for " + id + " v" + version + " keys=" + history.getOrDefault(id,Map.of()).keySet()); return M.writeValueAsString(p); }
-        @Override public String createPage(String payload) throws IOException { JsonNode in=M.readTree(payload); String id=String.valueOf(nextId++); addPage(id,in.path("title").asText(),in.path("body").path("storage").path("value").asText(),1,in.path("ancestors").get(0).path("id").asText(),in.path("space").path("key").asText()); return M.writeValueAsString(pages.get(id)); }
-        @Override public String updatePage(String id,String payload) throws IOException { updatePageCalls++; JsonNode in=M.readTree(payload); ObjectNode p=pages.get(id); p.put("title",in.path("title").asText()); ((ObjectNode)p.path("body").path("storage")).put("value",in.path("body").path("storage").path("value").asText()); ((ObjectNode)p.path("version")).put("number",in.path("version").path("number").asInt()); snapshot(id); return M.writeValueAsString(p); }
-        @Override public String deletePage(String id) throws IOException { if(failDelete) throw new IOException("delete failed"); trashed.add(id); pages.remove(id); return ""; }
-        @Override public String getContentProperty(String id,String key) throws IOException { ObjectNode p=props.getOrDefault(id,Map.of()).get(key); if(p==null) throw new IOException("property missing"); return M.writeValueAsString(p); }
-        @Override public String createContentProperty(String id,String payload) throws IOException { JsonNode in=M.readTree(payload); putProperty(id,in.path("key").asText(),(ObjectNode)in.path("value")); return M.writeValueAsString(props.get(id).get(in.path("key").asText())); }
-        @Override public String updateContentProperty(String id,String key,String payload) throws IOException { JsonNode in=M.readTree(payload); replaceProperty(id,key,(ObjectNode)in.path("value")); return M.writeValueAsString(props.get(id).get(key)); }
-        @Override public String listChildPages(String p,int s,int l){return "{\"results\":[]}";}
-        @Override public String listAttachments(String p,int s,int l){return "{\"results\":[]}";}
-        @Override public String absoluteConfluenceUrl(String u){return u;}
+        JsonNode property(String id, String key) { return props.get(id).get(key).path("value"); }
+        private void putProperty(String id, String key, JsonNode value) {
+            ObjectNode property = M.createObjectNode();
+            property.put("id", String.valueOf(props.values().stream().mapToInt(Map::size).sum() + 1));
+            property.put("key", key); property.putObject("version").put("number", 1);
+            property.set("value", value.deepCopy());
+            props.computeIfAbsent(id, ignored -> new HashMap<>()).put(key, property);
+        }
+        @Override public String getPage(String id) throws IOException {
+            if (!pages.containsKey(id) || trashed.contains(id)) throw new ConfluenceApiException(404);
+            return json(pages.get(id));
+        }
+        @Override public String createPage(String payload) throws IOException {
+            JsonNode in = M.readTree(payload); String id = String.valueOf(nextId++);
+            addPage(id, in.path("title").asText(), body(in), 1,
+                    in.path("ancestors").path(0).path("id").asText(), in.path("space").path("key").asText());
+            return json(pages.get(id));
+        }
+        @Override public String updatePage(String id, String payload) throws IOException {
+            updatePageCalls++;
+            JsonNode in = M.readTree(payload); ObjectNode page = pages.get(id);
+            page.put("title", in.path("title").asText());
+            ((ObjectNode) page.path("body").path("storage")).put("value", body(in));
+            ((ObjectNode) page.path("version")).put("number", in.path("version").path("number").asInt());
+            return json(page);
+        }
+        @Override public String deletePage(String id) throws IOException {
+            if (failDelete) throw new IOException("delete failed");
+            pages.remove(id); trashed.add(id); return "{}";
+        }
+        @Override public String getContentProperty(String id, String key) throws IOException {
+            ObjectNode property = props.getOrDefault(id, Map.of()).get(key);
+            if (property == null) throw new ConfluenceApiException(404);
+            return json(property);
+        }
+        @Override public String createContentProperty(String id, String payload) throws IOException {
+            JsonNode in = M.readTree(payload); putProperty(id, in.path("key").asText(), in.path("value"));
+            return getContentProperty(id, in.path("key").asText());
+        }
+        @Override public String updateContentProperty(String id, String key, String payload) { throw new UnsupportedOperationException(); }
+        @Override public String listChildPages(String p, int s, int l) { return "{\"results\":[]}"; }
+        @Override public String listAttachments(String p, int s, int l) { return "{\"results\":[]}"; }
+        @Override public String absoluteConfluenceUrl(String url) { return url; }
+        private static String json(JsonNode node) throws IOException { return M.writeValueAsString(node); }
     }
 }

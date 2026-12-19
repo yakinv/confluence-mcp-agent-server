@@ -40,10 +40,9 @@ class ElicitationConfirmationProviderTest {
 
     private static ConfirmationRequest request() {
         return new ConfirmationRequest(
-                "publish_document", "123", "Тестовая страница", "SPACE",
-                "draft", "published", null, 5,
-                new PublicationTarget("TARGET", "456"),
-                List.of("версия будет зафиксирована", "редактирование запрещено"),
+                "approve_document_update", "123", "Тестовая страница", "SPACE",
+                "Применение изменений", 5,
+                List.of("оригинал будет обновлён", "рабочая копия будет удалена"),
                 List.of(new ConfirmationField("decision", "Подтвердить операцию?", "string", true,
                         List.of("confirm", "decline"))));
     }
@@ -276,16 +275,16 @@ class ElicitationConfirmationProviderTest {
         McpSchema.ElicitFormRequest elicitation = transport.lastRequest;
         assertNotNull(elicitation);
         String message = elicitation.message();
-        assertTrue(message.contains("publish_document"));
+        assertTrue(message.contains("approve_document_update"));
         assertTrue(message.contains("Тестовая страница"));
         assertTrue(message.contains("123"));
         assertTrue(message.contains("SPACE"));
-        assertTrue(message.contains("draft"));
-        assertTrue(message.contains("published"));
+        assertFalse(message.contains("draft"));
+        assertFalse(message.contains("published"));
         assertTrue(message.contains("5"));
-        assertFalse(message.contains("Причина:"), "Publication confirmation does not require a separate reason");
-        assertTrue(message.contains("TARGET"));
-        assertTrue(message.contains("версия будет зафиксирована"));
+        assertTrue(message.contains("Причина: Применение изменений"));
+        assertFalse(message.contains("TARGET"));
+        assertTrue(message.contains("оригинал будет обновлён"));
 
         Map<String, Object> schema = elicitation.requestedSchema();
         assertEquals("object", schema.get("type"));

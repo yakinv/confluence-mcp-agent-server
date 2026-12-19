@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.config.ConfluenceConfig;
 import org.example.service.PageService;
+import org.example.service.DocumentCreationService;
 import org.example.service.TemplateService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -24,14 +25,13 @@ class DocumentPreparationIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")
-    void discoversTemplateAndCreatesThenUpdatesDraft() throws Exception {
+    void discoversTemplateCreatesOrdinaryPageUpdatesAndCleansItUp() throws Exception {
         String spaceKey = requiredEnv("CONFLUENCE_TEST_SPACE_KEY");
         String catalogRootId = requiredEnv("CONFLUENCE_TEST_TEMPLATES_ROOT_ID");
         String draftsParentId = requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID");
 
         ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
         TemplateService templateService = new TemplateService(client);
-
         JsonNode catalog = MAPPER.readTree(templateService.listTemplates(catalogRootId, 0, 100));
         JsonNode results = catalog.path("results");
         assertTrue(results.isArray(), "Template catalog response must contain a results array");
@@ -44,29 +44,22 @@ class DocumentPreparationIntegrationTest {
             assertFalse(templateId.isBlank(), "Catalog entry must have a page ID");
             assertTrue(templateService.isActiveTemplate(templateId),
                     "TemplateService returned a page that is not active: " + templateId);
-
             JsonNode property = MAPPER.readTree(client.getContentProperty(templateId, TEMPLATE_PROPERTY));
             String templateType = property.path("value").path("templateType").asText("");
-            if (requestedType == null || requestedType.equals(templateType)) {
-                matchingTemplates.add(candidate);
-            }
+            if (requestedType == null || requestedType.equals(templateType)) matchingTemplates.add(candidate);
         }
-
         assertFalse(matchingTemplates.isEmpty(), requestedType == null
-                ? "No active template is available"
-                : "No active template has templateType=" + requestedType);
+                ? "No active template is available" : "No active template has templateType=" + requestedType);
 
-        // When no type is specified, use the first active template returned by Confluence.
         JsonNode selectedTemplate = matchingTemplates.get(0);
         String templateId = selectedTemplate.path("id").asText();
         String templateTitle = selectedTemplate.path("title").asText("");
-        assertFalse(templateTitle.isBlank(), "Selected template must have a title");
-
         JsonNode templatePage = MAPPER.readTree(client.getPage(templateId));
+        int templateVersion = templatePage.path("version").path("number").asInt();
         String templateInstructions = templatePage.path("body").path("storage").path("value").asText("");
-        assertFalse(templateInstructions.isBlank(), "Selected template must contain instructions/content");
-        assertEquals(spaceKey, templatePage.path("space").path("key").asText(),
-                "The selected template must belong to the test space");
+        assertFalse(templateTitle.isBlank());
+        assertFalse(templateInstructions.isBlank());
+        assertEquals(spaceKey, templatePage.path("space").path("key").asText());
 
         String suffix = Long.toString(System.currentTimeMillis());
         String draftTitle = "MCP document preparation integration test " + suffix;
@@ -77,30 +70,61 @@ class DocumentPreparationIntegrationTest {
         String updatedContent = initialContent
                 + "<h2>Verification</h2><p>Updated deterministic test content " + suffix + "</p>";
 
-        PageService pageService = new PageService(client, draftsParentId);
-        var created = pageService.createPage(draftTitle, initialContent, false);
-        assertTrue(created.created());
-        assertNotNull(created.id());
-        assertEquals(spaceKey, created.spaceKey());
-        assertNotNull(created.version(), "Confluence should return the initial draft version");
+        String pageId = null;
+        boolean verified = false;
+        try {
+            DocumentCreationService creation = new DocumentCreationService(client, draftsParentId);
+            var created = creation.createDocument(draftTitle, templateId, templateVersion, initialContent, false);
+            assertTrue(created.success(), created.error_message());
+            pageId = created.page_id();
+            assertNotNull(pageId);
+            assertEquals(spaceKey, created.space_key());
+            assertNotNull(created.page_version());
 
-        JsonNode createdPage = MAPPER.readTree(client.getPage(created.id()));
-        assertEquals(created.id(), createdPage.path("id").asText());
-        assertEquals(draftTitle, createdPage.path("title").asText());
-        assertEquals(spaceKey, createdPage.path("space").path("key").asText());
-        assertTrue(createdPage.path("body").path("storage").path("value").asText()
-                .contains("Prepared using template: " + escapeXml(templateTitle)));
+            JsonNode createdPage = MAPPER.readTree(client.getPage(pageId));
+            assertEquals(pageId, createdPage.path("id").asText());
+            assertEquals(draftTitle, createdPage.path("title").asText());
+            assertEquals(spaceKey, createdPage.path("space").path("key").asText());
+            assertTrue(createdPage.path("body").path("storage").path("value").asText()
+                    .contains("Prepared using template: " + escapeXml(templateTitle)));
+            assertPropertyMissing(client, pageId, "ai-document");
+            assertPropertyMissing(client, pageId, "ai-document-status-history");
+            assertPropertyMissing(client, pageId, "ai-document-template");
 
-        var updated = pageService.updatePage(created.id(), null, updatedContent, false);
-        assertTrue(updated.updated());
-        assertEquals(created.id(), updated.pageId());
-        assertEquals(created.version() + 1, updated.version());
+            PageService pageService = new PageService(client, draftsParentId);
+            var updated = pageService.updatePage(pageId, null, updatedContent, false);
+            assertTrue(updated.updated());
+            assertEquals(pageId, updated.pageId());
+            assertEquals(created.page_version() + 1, updated.version());
 
-        JsonNode finalPage = MAPPER.readTree(client.getPage(created.id()));
-        assertEquals(updated.version().intValue(), finalPage.path("version").path("number").asInt());
-        String finalContent = finalPage.path("body").path("storage").path("value").asText();
-        assertTrue(finalContent.contains("Updated deterministic test content " + suffix));
-        assertTrue(finalContent.contains("<h2>Verification</h2>"));
+            JsonNode finalPage = MAPPER.readTree(client.getPage(pageId));
+            assertEquals(updated.version().intValue(), finalPage.path("version").path("number").asInt());
+            String finalContent = finalPage.path("body").path("storage").path("value").asText();
+            assertTrue(finalContent.contains("Updated deterministic test content " + suffix));
+            assertTrue(finalContent.contains("<h2>Verification</h2>"));
+            verified = true;
+        } finally {
+            if (verified && pageId != null) {
+                client.deletePage(pageId);
+                try {
+                    client.getPage(pageId);
+                    fail("Created test page should be deleted after a successful test");
+                } catch (ConfluenceApiException e) {
+                    assertEquals(404, e.statusCode());
+                }
+            } else if (pageId != null) {
+                System.err.println("DocumentPreparationIntegrationTest retained page for diagnosis: page_id=" + pageId);
+            }
+        }
+    }
+
+    private static void assertPropertyMissing(ConfluenceClient client, String pageId, String key) throws Exception {
+        try {
+            client.getContentProperty(pageId, key);
+            fail("Expected page " + pageId + " not to contain Content Property " + key);
+        } catch (ConfluenceApiException e) {
+            assertEquals(404, e.statusCode());
+        }
     }
 
     private static String requiredEnv(String name) {

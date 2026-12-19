@@ -58,16 +58,13 @@ class ElicitationConcurrencyTest {
 
     private static ConfirmationRequest request() {
         return new ConfirmationRequest(
-                "publish_document",
+                "approve_document_update",
                 "123",
                 "Тестовая страница",
                 "SPACE",
-                "draft",
-                "published",
-                "Причина перехода",
+                "Применение изменений",
                 5,
-                new PublicationTarget("TARGET", "456"),
-                List.of("версия будет зафиксирована"),
+                List.of("Оригинал будет обновлён"),
                 List.of(new ConfirmationField(
                         "decision",
                         "Подтвердить операцию?",

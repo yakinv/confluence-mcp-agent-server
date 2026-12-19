@@ -86,9 +86,8 @@ public final class ElicitationConfirmationProvider implements UserConfirmationPr
     }
 
     /**
-     * Human-readable description of the operation (design section 5.3):
-     * page ID and title, space, from→to status, actual page version,
-     * reason, publication target and consequences.
+     * Human-readable description of the confirmed page operation: page identity,
+     * actual version, reason and consequences.
      */
     private String buildMessage(ConfirmationRequest request) {
         StringBuilder message = new StringBuilder();
@@ -96,21 +95,11 @@ public final class ElicitationConfirmationProvider implements UserConfirmationPr
         message.append("Страница: ").append(request.pageTitle())
                 .append(" (ID: ").append(request.pageId())
                 .append(", пространство: ").append(request.spaceKey()).append(")\n");
-        message.append("Статус: ")
-                .append(orDash(request.fromStatus()))
-                .append(" → ")
-                .append(orDash(request.toStatus())).append('\n');
         if (request.pageVersion() != null) {
             message.append("Версия страницы: ").append(request.pageVersion()).append('\n');
         }
         if (request.reason() != null && !request.reason().isBlank()) {
             message.append("Причина: ").append(request.reason()).append('\n');
-        }
-        if (request.publicationTarget() != null) {
-            message.append("Цель публикации: пространство ")
-                    .append(request.publicationTarget().spaceKey())
-                    .append(", родительская страница ")
-                    .append(request.publicationTarget().parentPageId()).append('\n');
         }
         if (!request.consequences().isEmpty()) {
             message.append("Последствия:\n");
@@ -121,9 +110,6 @@ public final class ElicitationConfirmationProvider implements UserConfirmationPr
         return message.toString();
     }
 
-    private static String orDash(String value) {
-        return value == null || value.isBlank() ? "—" : value;
-    }
 
     /**
      * Maps a received elicitation result to the canonical outcome

@@ -55,8 +55,8 @@ class ConfirmationModelsTest {
 
     private ConfirmationRequest request(List<String> consequences, List<ConfirmationField> fields) {
         return new ConfirmationRequest(
-                "publish_document", "123", "Тестовая страница", "SPACE",
-                "draft", "published", null, 5, null, consequences, fields);
+                "approve_document_update", "123", "Тестовая страница", "SPACE",
+                null, 5, consequences, fields);
     }
 
     @Test
@@ -85,51 +85,24 @@ class ConfirmationModelsTest {
     @Test
     void requestAllowsNullReasonAndVersion() {
         ConfirmationRequest request = new ConfirmationRequest(
-                "publish_document", "123", "Страница", "SPACE",
-                "draft", "published", null, null, null, null, null);
+                "approve_document_update", "123", "Страница", "SPACE",
+                null, null, null, null);
         assertNull(request.reason());
         assertNull(request.pageVersion());
-        assertNull(request.publicationTarget());
     }
 
     @Test
     void requestRejectsBlankRequiredValuesAndBadVersion() {
         assertThrows(IllegalArgumentException.class, () -> new ConfirmationRequest(
-                " ", "123", "t", "s", "a", "b", null, 1, null, null, null));
+                " ", "123", "t", "s", null, 1, null, null));
         assertThrows(IllegalArgumentException.class, () -> new ConfirmationRequest(
-                "op", " ", "t", "s", "a", "b", null, 1, null, null, null));
+                "op", " ", "t", "s", null, 1, null, null));
         assertThrows(IllegalArgumentException.class, () -> new ConfirmationRequest(
-                "op", "123", " ", "s", "a", "b", null, 1, null, null, null));
+                "op", "123", " ", "s", null, 1, null, null));
         assertThrows(IllegalArgumentException.class, () -> new ConfirmationRequest(
-                "op", "123", "t", " ", "a", "b", null, 1, null, null, null));
+                "op", "123", "t", " ", null, 1, null, null));
         assertThrows(IllegalArgumentException.class, () -> new ConfirmationRequest(
-                "op", "123", "t", "s", "a", "b", null, 0, null, null, null));
-    }
-
-    // --- PublicationTarget ---
-
-    @Test
-    void publicationTargetHoldsSpaceAndParentPage() {
-        PublicationTarget target = new PublicationTarget("PUB", "456");
-        assertEquals("PUB", target.spaceKey());
-        assertEquals("456", target.parentPageId());
-    }
-
-    @Test
-    void publicationTargetRejectsBlankComponents() {
-        assertThrows(IllegalArgumentException.class, () -> new PublicationTarget(" ", "456"));
-        assertThrows(IllegalArgumentException.class, () -> new PublicationTarget("PUB", " "));
-        assertThrows(IllegalArgumentException.class, () -> new PublicationTarget(null, "456"));
-        assertThrows(IllegalArgumentException.class, () -> new PublicationTarget("PUB", null));
-    }
-
-    @Test
-    void requestCarriesPublicationTarget() {
-        PublicationTarget target = new PublicationTarget("PUB", "456");
-        ConfirmationRequest request = new ConfirmationRequest(
-                "publish_document", "123", "Страница", "SPACE",
-                "draft", "published", null, 5, target, null, null);
-        assertEquals(target, request.publicationTarget());
+                "op", "123", "t", "s", null, 0, null, null));
     }
 
     // --- ConfirmationResult ---
@@ -281,7 +254,7 @@ class ConfirmationModelsTest {
                 ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
 
         ConfirmationResult result = provider.confirm(new ConfirmationRequest(
-                "publish_document", "123", "t", "s", "draft", "published", null, 1, null, null, null));
+                "approve_document_update", "123", "t", "s", null, 1, null, null));
         assertTrue(result.isConfirmed());
     }
 }

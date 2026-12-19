@@ -1,3 +1,5 @@
+> **Исторический план.** Поля `fromStatus`, `toStatus` и `publicationTarget` из ранней модели Elicitation больше не входят в контракт `ConfirmationRequest`. Текущие подтверждения относятся к `approve_document_update` и `discard_document_draft`.
+
 # План реализации Phase 1: инфраструктура подтверждения (Elicitation)
 
 Статус: **Phase 1 (Stage 1 + 2A + 2B) — ЗАВЕРШЕНА.** **Фаза 1.5 (инфраструктура timeout и ограничения конкурентности Elicitation) — ЗАВЕРШЕНА** (реализованы `CONFLUENCE_ELICITATION_TIMEOUT_SECONDS` и общий `Semaphore`, тесты выполнены). **Stage 3 фаза 2 (`update_document_status`) — ЗАВЕРШЕНА** (реализованы `StatusTransitionPolicy`, `DocumentStatusService`, регистрация инструмента, unit-тесты 13.1 п.1, 3–5, интеграционный тест 13.2 п.1). Фаза 3 (`publish_document`) — заблокирована до Q4.

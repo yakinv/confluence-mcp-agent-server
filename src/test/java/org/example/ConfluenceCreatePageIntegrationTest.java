@@ -21,17 +21,31 @@ class ConfluenceCreatePageIntegrationTest {
         PageService service = new PageService(client, requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID"));
         String title = "MCP integration test " + System.currentTimeMillis();
         String content = "<p>Created by the Confluence MCP integration test.</p>";
+        String pageId = null;
+        boolean verified = false;
+        try {
+            var created = service.createPage(title, content, false);
+            assertTrue(created.created()); assertNotNull(created.id());
+            pageId = created.id();
+            assertEquals(title, created.title()); assertFalse(created.spaceKey().isBlank());
+            String pageJson = client.getPage(pageId);
+            assertTrue(pageJson.contains(pageId));
+            assertTrue(pageJson.contains("Created by the Confluence MCP integration test."));
+            verified = true;
+        } finally {
+            cleanup(client, pageId, verified);
+        }
+    }
 
-        var created = service.createPage(title, content, false);
-
-        assertTrue(created.created());
-        assertNotNull(created.id());
-        assertEquals(title, created.title());
-        assertFalse(created.spaceKey().isBlank());
-
-        String pageJson = client.getPage(created.id());
-        assertTrue(pageJson.contains(created.id()));
-        assertTrue(pageJson.contains("Created by the Confluence MCP integration test."));
+    private static void cleanup(ConfluenceClient client, String pageId, boolean verified) throws Exception {
+        if (pageId == null) return;
+        if (!verified) {
+            System.err.println("ConfluenceCreatePageIntegrationTest retained page for diagnosis: page_id=" + pageId);
+            return;
+        }
+        client.deletePage(pageId);
+        try { client.getPage(pageId); fail("Expected successful test page to be deleted"); }
+        catch (ConfluenceApiException e) { assertEquals(404, e.statusCode()); }
     }
 
     private static String requiredEnv(String name) {

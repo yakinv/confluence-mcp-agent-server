@@ -1,3 +1,5 @@
+> **Историческая спецификация.** Документ описывает прежний статусный и публикационный workflow (`update_document_status`, `publish_document`, `ai-document-status-history`). Решения superseded 19.12.2026. В текущей реализации Elicitation используется для `approve_document_update` (включая отдельное подтверждение полной замены изменённого оригинала) и `discard_document_draft`. Актуальная модель: [`../DOCUMENT_LIFECYCLE.md`](../DOCUMENT_LIFECYCLE.md). Не использовать нижеследующие старые tool contracts как описание текущего MCP API.
+
 # Доверенное подтверждение пользователя через MCP Elicitation — архитектурный документ
 
 - Статус: проектный (design); инфраструктура Phase 1 реализована; **подготовительная часть Stage 3 (фаза 1.5) реализована** (timeout-конфигурация и общий `Semaphore`, тесты выполнены); **фаза 2 (`update_document_status`) реализована** (`StatusTransitionPolicy`, `DocumentStatusService`, регистрация инструмента, unit-тесты 13.1 п.1, 3–5, интеграционный тест 13.2 п.1); фаза 3 (`publish_document`) — заблокирована до Q4.

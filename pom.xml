@@ -117,7 +117,7 @@
                         <artifactId>maven-failsafe-plugin</artifactId>
                         <version>3.5.2</version>
                         <configuration>
-                            <!-- All seven integration classes: three *IT and four *IntegrationTest -->
+                            <!-- Integration test classes use the *IT / *IntegrationTest naming patterns. -->
                             <includes>
                                 <include>**/*IT.java</include>
                                 <include>**/*IntegrationTest.java</include>
