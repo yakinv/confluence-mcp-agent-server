@@ -93,7 +93,7 @@ set "CONFLUENCE_DRAFTS_PARENT_ID=4161540"
 - `approve_document_update` — применение рабочей копии к оригиналу с подтверждением через MCP Elicitation.
 - `discard_document_draft` — удаление обычного черновика или рабочей копии после подтверждения.
 
-`publish_document`, `publish_document_update`, `update_document_status`, `sync_document_draft` и `get_document_metadata` удалены. Новые документы пользователь самостоятельно перемещает в нужную папку Confluence. История версий Confluence заменяет собственную историю статусов и версий MCP.
+Новые документы пользователь самостоятельно перемещает в нужную папку Confluence. История версий Confluence заменяет собственную историю статусов и версий MCP.
 
 История версий читается из встроенной истории Confluence Data Center: `list_page_versions` использует `/rest/api/content/{id}/version`, а `get_page_version` читает конкретную редакцию через `status=historical`. Оба инструмента работают только на чтение.
 
@@ -254,4 +254,4 @@ Remove-Item Env:CONFLUENCE_INTEGRATION_TEST
 
 `create_page` и `create_document` создают обычные страницы Confluence в настроенной папке черновиков. `create_document` дополнительно проверяет выбранный шаблон и его версию. Ни один из инструментов не записывает собственные метаданные жизненного цикла документа. Страницы шаблонов также не требуют служебных Content Properties; принадлежность к каталогу определяется иерархией Confluence.
 
-`CONFLUENCE_DRAFTS_PARENT_ID` — единственная настройка родительской страницы, необходимая для создания страниц и рабочих копий. Настройки `CONFLUENCE_PUBLISH_PARENT_ID` и `CONFLUENCE_PUBLISH_TARGETS` больше не используются.
+`CONFLUENCE_DRAFTS_PARENT_ID` — единственная настройка родительской страницы, необходимая для создания страниц и рабочих копий.
