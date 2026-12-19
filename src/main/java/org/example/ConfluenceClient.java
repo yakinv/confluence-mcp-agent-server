@@ -1,5 +1,8 @@
 package org.example;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.config.ConfluenceConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 public class ConfluenceClient implements ConfluenceGateway {
 
     private static final Logger log = LoggerFactory.getLogger(ConfluenceClient.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final HttpClient httpClient;
     private final ConfluenceConfig config;
@@ -187,6 +191,39 @@ public class ConfluenceClient implements ConfluenceGateway {
         }
         
         return pageIdCount > 1;
+    }
+
+    /** Lists pages in the space containing the configured drafts parent page. */
+    public String listPagesInSpaceOfParent(String parentPageId, int start, int limit)
+            throws IOException, InterruptedException {
+        validatePageId(parentPageId);
+        if (start < 0) {
+            throw new IllegalArgumentException("start must be zero or greater");
+        }
+        if (limit < 1 || limit > 100) {
+            throw new IllegalArgumentException("limit must be between 1 and 100");
+        }
+        String parentJson = getPage(parentPageId);
+        final JsonNode parent;
+        try {
+            parent = MAPPER.readTree(parentJson);
+        } catch (JsonProcessingException e) {
+            throw new IOException("Could not parse the configured drafts parent page returned by Confluence", e);
+        }
+        String returnedId = parent.path("id").asText("");
+        if (!parentPageId.equals(returnedId)) {
+            throw new IOException("Confluence returned an unexpected page ID for the configured drafts parent");
+        }
+        if (!"page".equals(parent.path("type").asText())) {
+            throw new IOException("The configured drafts parent " + parentPageId
+                    + " is not a Confluence page; list_pages cannot determine its space");
+        }
+        String spaceKey = parent.path("space").path("key").asText("");
+        if (spaceKey.isBlank()) {
+            throw new IOException("Could not determine the space of the configured drafts parent page "
+                    + parentPageId + "; list_pages cannot continue");
+        }
+        return listPages(spaceKey, start, limit);
     }
 
     /** Lists pages in a space, with explicit pagination. */

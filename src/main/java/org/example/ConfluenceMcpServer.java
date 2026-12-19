@@ -66,7 +66,8 @@ public class ConfluenceMcpServer {
                 .build();
 
         server.addTool(withLogging("search_pages", createSearchPagesTool(confluenceClient)));
-        server.addTool(withLogging("list_pages", createListPagesTool(confluenceClient)));
+        server.addTool(withLogging("list_pages", createListPagesTool(
+                confluenceClient, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"))));
         server.addTool(withLogging("get_page", createGetPageTool(confluenceClient)));
         server.addTool(withLogging("list_page_versions", createListPageVersionsTool(confluenceClient)));
         server.addTool(withLogging("get_page_version", createGetPageVersionTool(confluenceClient)));
@@ -180,31 +181,32 @@ public class ConfluenceMcpServer {
                 .build();
     }
 
-    private static McpServerFeatures.SyncToolSpecification createListPagesTool(ConfluenceClient client) {
+    private static McpServerFeatures.SyncToolSpecification createListPagesTool(
+            ConfluenceClient client, String draftsParentId) {
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
-                        "space_key", Map.of("type", "string", "description", "Ключ пространства Confluence, в котором находится CONFLUENCE_DRAFTS_PARENT_ID"),
-                        "start", Map.of("type", "integer", "minimum", 0, "description", "Смещение для постраничной выдачи; по умолчанию 0"),
-                        "limit", Map.of("type", "integer", "minimum", 1, "maximum", 100, "description", "Количество страниц; по умолчанию 25, максимум 100")
-                ),
-                "required", List.of()
+                        "start", Map.of("type", "integer", "minimum", 0,
+                                "description", "Смещение для постраничной выдачи; по умолчанию 0"),
+                        "limit", Map.of("type", "integer", "minimum", 1, "maximum", 100,
+                                "description", "Количество страниц; по умолчанию 25, максимум 100")
+                )
         );
 
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("list_pages", schema)
-                        .description("Возвращает страницы указанного пространства с постраничной выдачей. Используйте start/limit для следующей страницы результатов.")
+                        .description("Возвращает страницы пространства, в котором находится настроенная родительская страница черновиков CONFLUENCE_DRAFTS_PARENT_ID. Используйте start/limit для следующей страницы результатов.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
-                        Map<String, Object> args = request.arguments();
-                        String spaceKey = getOptionalString(args, "space_key");
-                        if (spaceKey == null) {
-                            spaceKey = getDefaultSpaceKeyFromEnvironment();
+                        if (draftsParentId == null || !draftsParentId.matches("\\d+")) {
+                            throw new IllegalStateException(
+                                    "CONFLUENCE_DRAFTS_PARENT_ID must be configured with a numeric Confluence page ID; list_pages cannot determine its space");
                         }
+                        Map<String, Object> args = request.arguments();
                         int start = getOptionalInteger(args, "start", 0);
                         int limit = getOptionalInteger(args, "limit", 25);
-                        return success(client.listPages(spaceKey, start, limit));
+                        return success(client.listPagesInSpaceOfParent(draftsParentId, start, limit));
                     } catch (Exception e) {
                         return failure(e);
                     }
@@ -578,18 +580,6 @@ public class ConfluenceMcpServer {
                     }
                 })
                 .build();
-    }
-
-    private static String getDefaultSpaceKeyFromEnvironment() {
-        String value = System.getenv("CONFLUENCE_DEFAULT_SPACE_KEY");
-        if (value == null || value.isBlank()) {
-            value = System.getenv("CONFLUENCE_TEST_SPACE_KEY");
-        }
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Provide 'space_key' or set CONFLUENCE_DEFAULT_SPACE_KEY (CONFLUENCE_TEST_SPACE_KEY is also accepted)");
-        }
-        return value.trim();
     }
 
     private static String getOptionalString(Map<String, Object> arguments, String name) {
