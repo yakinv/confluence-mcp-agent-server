@@ -10,8 +10,7 @@ import org.example.confirmation.UserConfirmationProvider;
 import org.example.service.PageService;
 import org.example.service.UpdatePageException;
 import org.example.service.DocumentCreationService;
-import org.example.service.DraftDiscardService;
-import org.example.service.DocumentUpdateService;
+import org.example.service.PageTreeService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -57,7 +56,7 @@ public class ConfluenceMcpServer {
                         McpJsonDefaults.getMapper());
 
         McpSyncServer server = McpServer.sync(transportProvider)
-                .serverInfo("confluence-mcp-server", "1.0.0")
+                .serverInfo("confluence-mcp-agent-server", "1.0.0")
                 .capabilities(
                         McpSchema.ServerCapabilities.builder()
                                 .tools(true)
@@ -86,23 +85,16 @@ public class ConfluenceMcpServer {
                 System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), templatesRootId);
         server.addTool(withLogging("create_document", createCreateDocumentTool(documentCreationService)));
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
-        DocumentUpdateService documentUpdateService = new DocumentUpdateService(confluenceClient);
-        server.addTool(withLogging("create_document_update", createCreateDocumentUpdateTool(documentUpdateService)));
-        server.addTool(withLogging("approve_document_update", createApproveDocumentUpdateTool(
-                documentUpdateService, exchange -> req -> new ElicitationConfirmationProvider(
-                        new ExchangeElicitationTransport(exchange), elicitationSemaphore).confirm(req))));
-        DraftDiscardService draftDiscardService = new DraftDiscardService(confluenceClient);
-        server.addTool(withLogging("discard_document_draft", createDiscardDocumentDraftTool(
-                draftDiscardService, exchange -> req -> new ElicitationConfirmationProvider(
-                        new ExchangeElicitationTransport(exchange), elicitationSemaphore).confirm(req))));
+        server.addTool(withLogging("get_page_tree", createGetPageTreeTool(confluenceClient)));
+        server.addTool(withLogging("get_pages", createGetPagesTool(confluenceClient)));
 
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
         // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, list_page_versions, get_page_version, get_page_template, "
-                + "list_templates, export_template, import_template, create_page, create_document, update_page, create_document_update, "
-                + "approve_document_update, discard_document_draft. "
+                + "list_templates, export_template, import_template, create_page, create_document, update_page, "
+                + "get_page_tree, get_pages. "
                 + "Elicitation: requestTimeout={}s, maxConcurrent={}",
                 elicitationConfig.requestTimeout().toSeconds(), elicitationConfig.maxConcurrent());
 
@@ -657,73 +649,56 @@ private static McpSchema.CallToolResult failure(Exception e) {
     }
 
 
-    static McpServerFeatures.SyncToolSpecification createCreateDocumentUpdateTool(
-            DocumentUpdateService documentUpdateService) {
-        ObjectMapper mapper = new ObjectMapper();
+
+    private static McpServerFeatures.SyncToolSpecification createGetPageTreeTool(ConfluenceClient client) {
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
-                        "source_page_id", Map.of("type", "string", "description", "ID существующей страницы Confluence, которую нужно обновить"),
-                        "change_summary", Map.of("type", "string", "description", "Краткое описание планируемых изменений (1-4000 символов)")),
-                "required", List.of("source_page_id", "change_summary"));
+                        "root_page_id", Map.of("type", "string", "description", "ID корневой страницы дерева"),
+                        "max_depth", Map.of("type", "integer", "minimum", 0, "maximum", 20,
+                                "description", "Максимальная глубина относительно корня; по умолчанию 5")),
+                "required", List.of("root_page_id"));
         return McpServerFeatures.SyncToolSpecification.builder()
-                .tool(McpSchema.Tool.builder("create_document_update", schema)
-                        .description("Создаёт рабочую копию существующей страницы в папке черновиков и сохраняет на ней минимальный baseline оригинала (ID, версия, заголовок и SHA-256 body.storage). Собственные статусы и метаданные оригинала не требуются. Вложения и метки не копируются.")
+                .tool(McpSchema.Tool.builder("get_page_tree", schema)
+                        .description("Рекурсивно возвращает дерево дочерних страниц от root_page_id. Содержимое страниц не загружается; возвращаются ID, заголовок, родитель, версия и URL. max_depth=0 возвращает только корень.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
                         Map<String, Object> args = request.arguments();
-                        var result = documentUpdateService.createDocumentUpdate(
-                                getRequiredString(args, "source_page_id"),
-                                getRequiredString(args, "change_summary"));
-                        return success(mapper.writeValueAsString(result));
+                        String rootId = getRequiredString(args, "root_page_id");
+                        int maxDepth = getOptionalInteger(args, "max_depth", 5);
+                        if (maxDepth < 0 || maxDepth > 20) throw new IllegalArgumentException("max_depth must be between 0 and 20");
+                        return success(new PageTreeService(client).getTree(rootId, maxDepth));
                     } catch (Exception e) { return failure(e); }
                 }).build();
     }
 
-    static McpServerFeatures.SyncToolSpecification createApproveDocumentUpdateTool(
-            DocumentUpdateService documentUpdateService,
-            java.util.function.Function<McpSyncServerExchange, UserConfirmationProvider> providerFactory) {
-        ObjectMapper mapper = new ObjectMapper();
+    private static McpServerFeatures.SyncToolSpecification createGetPagesTool(ConfluenceClient client) {
         Map<String, Object> schema = Map.of(
                 "type", "object",
-                "properties", Map.of("working_page_id", Map.of("type", "string",
-                        "description", "ID рабочей копии, созданной create_document_update")),
-                "required", List.of("working_page_id"));
+                "properties", Map.of("page_ids", Map.of("type", "array", "minItems", 1, "maxItems", 50,
+                        "items", Map.of("type", "string"), "description", "Массив ID страниц Confluence (1–50)")),
+                "required", List.of("page_ids"));
         return McpServerFeatures.SyncToolSpecification.builder()
-                .tool(McpSchema.Tool.builder("approve_document_update", schema)
-                        .description("Применяет title и body.storage рабочей копии к исходной странице. Если оригинал изменился относительно baseline, запрашивает явное разрешение на полную замену. После подтверждения выполняет PUT с актуальной версией Confluence, не передаёт ancestors, проверяет результат и удаляет рабочую копию. Дополнительная проверка baseline после подтверждения не выполняется.")
+                .tool(McpSchema.Tool.builder("get_pages", schema)
+                        .description("Пакетно читает содержимое выбранных страниц Confluence. Возвращает массив полных ответов страниц, включая body.storage, версии и пространство. Ничего не изменяет.")
                         .build())
                 .callHandler((exchange, request) -> {
                     try {
-                        String workingPageId = getRequiredString(request.arguments(), "working_page_id");
-                        var result = documentUpdateService.approveDocumentUpdate(workingPageId, providerFactory.apply(exchange));
-                        return success(mapper.writeValueAsString(result));
+                        Object raw = request.arguments().get("page_ids");
+                        if (!(raw instanceof List<?> ids) || ids.isEmpty() || ids.size() > 50)
+                            throw new IllegalArgumentException("page_ids must contain between 1 and 50 page IDs");
+                        List<String> pageIds = ids.stream().map(value -> {
+                            if (!(value instanceof String id) || !id.matches("\\d+"))
+                                throw new IllegalArgumentException("Every page_ids item must be a numeric string");
+                            return id;
+                        }).distinct().toList();
+                        List<String> pages = new java.util.ArrayList<>();
+                        for (String id : pageIds) pages.add(client.getPage(id));
+                        return success(new ObjectMapper().writeValueAsString(pages.stream()
+                                .map(value -> { try { return new ObjectMapper().readTree(value); }
+                                    catch (Exception e) { throw new IllegalStateException("Invalid Confluence page JSON", e); } }).toList()));
                     } catch (Exception e) { return failure(e); }
                 }).build();
     }
-
-    static McpServerFeatures.SyncToolSpecification createDiscardDocumentDraftTool(
-            DraftDiscardService discardService,
-            java.util.function.Function<McpSyncServerExchange, UserConfirmationProvider> providerFactory) {
-        ObjectMapper mapper = new ObjectMapper();
-        Map<String, Object> schema = Map.of(
-                "type", "object",
-                "properties", Map.of("page_id", Map.of("type", "string",
-                        "description", "ID обычного черновика или рабочей копии обновления")),
-                "required", List.of("page_id"));
-        return McpServerFeatures.SyncToolSpecification.builder()
-                .tool(McpSchema.Tool.builder("discard_document_draft", schema)
-                        .description("Удаляет страницу внутри настроенной иерархии черновиков после явного подтверждения через MCP Elicitation. Для рабочей копии исходная страница остаётся без изменений.")
-                        .build())
-                .callHandler((exchange, request) -> {
-                    try {
-                        String pageId = getRequiredString(request.arguments(), "page_id");
-                        var result = discardService.discard(pageId, providerFactory.apply(exchange));
-                        return success(mapper.writeValueAsString(result));
-                    } catch (Exception e) { return failure(e); }
-                }).build();
-    }
-
-
 }

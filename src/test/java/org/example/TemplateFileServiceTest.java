@@ -94,9 +94,6 @@ class TemplateFileServiceTest {
             p.put("id",id); p.putObject("version").put("number",1); pages.put(id,p); return M.writeValueAsString(p);
         }
         @Override public String updatePage(String id,String payload) throws IOException { lastUpdatePayload=payload; JsonNode in=M.readTree(payload); ObjectNode old=pages.get(id); old.put("title",in.path("title").asText()); if(in.has("space")) old.set("space",in.path("space").deepCopy()); old.set("body",in.path("body").deepCopy()); old.set("version",in.path("version").deepCopy()); return M.writeValueAsString(old); }
-        @Override public String getContentProperty(String p,String k) { throw new UnsupportedOperationException(); }
-        @Override public String createContentProperty(String p,String x) { throw new UnsupportedOperationException(); }
-        @Override public String updateContentProperty(String p,String k,String x) { throw new UnsupportedOperationException(); }
         @Override public String deletePage(String p) { throw new UnsupportedOperationException(); }
         @Override public String listChildPages(String p,int s,int l) { return "{\"results\":[]}"; }
         @Override public String listAttachments(String p,int s,int l) { return "{\"results\":[]}"; }

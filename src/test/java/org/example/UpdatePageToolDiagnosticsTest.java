@@ -80,11 +80,6 @@ class UpdatePageToolDiagnosticsTest {
         }
 
         @Override
-        public String getContentProperty(String pageId, String propertyKey) throws IOException {
-            throw new ConfluenceApiException(404);
-        }
-
-        @Override
         public String updatePage(String pageId, String jsonPayload) throws IOException {
             throw putFailure;
         }

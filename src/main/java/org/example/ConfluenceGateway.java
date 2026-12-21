@@ -22,15 +22,6 @@ public interface ConfluenceGateway {
         throw new UnsupportedOperationException("Page deletion is not supported by this gateway");
     }
 
-    String getContentProperty(String pageId, String key)
-            throws IOException, InterruptedException;
-
-    String createContentProperty(String pageId, String payload)
-            throws IOException, InterruptedException;
-
-    String updateContentProperty(String pageId, String key, String payload)
-            throws IOException, InterruptedException;
-
     String createPage(String payload)
             throws IOException, InterruptedException;
 

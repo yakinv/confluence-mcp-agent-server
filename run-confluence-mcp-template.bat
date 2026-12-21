@@ -1,4 +1,4 @@
-@echo off
+﻿@echo off
 rem ============================================================
 rem  ШАБЛОН запуска Confluence MCP Server (Windows, Git Bash / cmd)
 rem
@@ -78,8 +78,7 @@ rem 4. Таймауты подтверждений Elicitation (НЕОБЯЗАТ
 rem ------------------------------------------------------------
 rem Таймаут ожидания подтверждения пользователя (Elicitation),
 rem секунд, от 1 до 3600 (по умолчанию 120). Используется при
-rem подтверждении import_template (update), approve_document_update
-rem и discard_document_draft.
+rem подтверждении import_template (update).
 rem set "CONFLUENCE_ELICITATION_TIMEOUT_SECONDS=120"
 
 rem Максимум одновременных подтверждений Elicitation, от 1 до 100

@@ -58,7 +58,7 @@ class ElicitationConcurrencyTest {
 
     private static ConfirmationRequest request() {
         return new ConfirmationRequest(
-                "approve_document_update",
+                "import_template",
                 "123",
                 "Тестовая страница",
                 "SPACE",

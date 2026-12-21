@@ -55,7 +55,7 @@ class ConfirmationModelsTest {
 
     private ConfirmationRequest request(List<String> consequences, List<ConfirmationField> fields) {
         return new ConfirmationRequest(
-                "approve_document_update", "123", "Тестовая страница", "SPACE",
+                "import_template", "123", "Тестовая страница", "SPACE",
                 null, 5, consequences, fields);
     }
 
@@ -85,7 +85,7 @@ class ConfirmationModelsTest {
     @Test
     void requestAllowsNullReasonAndVersion() {
         ConfirmationRequest request = new ConfirmationRequest(
-                "approve_document_update", "123", "Страница", "SPACE",
+                "import_template", "123", "Страница", "SPACE",
                 null, null, null, null);
         assertNull(request.reason());
         assertNull(request.pageVersion());
@@ -254,7 +254,7 @@ class ConfirmationModelsTest {
                 ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
 
         ConfirmationResult result = provider.confirm(new ConfirmationRequest(
-                "approve_document_update", "123", "t", "s", null, 1, null, null));
+                "import_template", "123", "t", "s", null, 1, null, null));
         assertTrue(result.isConfirmed());
     }
 }

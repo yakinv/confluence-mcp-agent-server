@@ -134,7 +134,7 @@ class ExchangeElicitationCapabilityTest {
                 new ElicitationConfirmationProvider(transport, new java.util.concurrent.Semaphore(3));
 
         ConfirmationRequest request = new ConfirmationRequest(
-                "approve_document_update", "123", "Тестовая страница", "SPACE",
+                "import_template", "123", "Тестовая страница", "SPACE",
                 "Применение изменений", 5,
                 java.util.List.of("версия будет зафиксирована"),
                 java.util.List.of(new ConfirmationField("decision", "Подтвердить операцию?", "string", true,

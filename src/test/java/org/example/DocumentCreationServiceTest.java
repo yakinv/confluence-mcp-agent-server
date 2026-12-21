@@ -17,7 +17,7 @@ class DocumentCreationServiceTest {
     private static final ObjectMapper M = new ObjectMapper();
 
     @Test
-    void createsOrdinaryPageWithoutLifecycleOrTemplateProvenanceProperties() throws Exception {
+    void createsOrdinaryPageUnderConfiguredDraftParent() throws Exception {
         FakeGateway gateway = new FakeGateway();
         gateway.addPage("99", "Templates root", 1, null, "DOC");
         gateway.addPage("10", "Template", 3, "99", "DOC");
@@ -29,13 +29,11 @@ class DocumentCreationServiceTest {
         assertTrue(result.success(), result.error_message());
         assertEquals("200", result.page_id());
         assertTrue(gateway.pages.containsKey("200"));
-        assertTrue(gateway.properties.getOrDefault("200", Map.of()).isEmpty(),
-                "Ordinary created pages must not receive MCP Content Properties");
         assertEquals("20", gateway.pages.get("200").path("ancestors").path(0).path("id").asText());
     }
 
     @Test
-    void dryRunDoesNotCreatePageOrProperties() throws Exception {
+    void dryRunDoesNotCreatePage() throws Exception {
         FakeGateway gateway = new FakeGateway();
         gateway.addPage("99", "Templates root", 1, null, "DOC");
         gateway.addPage("10", "Template", 3, "99", "DOC");
@@ -46,12 +44,10 @@ class DocumentCreationServiceTest {
         assertTrue(result.valid(), result.error_message());
         assertFalse(result.success());
         assertEquals(3, gateway.pages.size());
-        assertFalse(gateway.properties.containsKey("20"));
     }
 
     private static final class FakeGateway implements ConfluenceGateway {
         final Map<String, ObjectNode> pages = new HashMap<>();
-        final Map<String, Map<String, ObjectNode>> properties = new HashMap<>();
         int nextId = 200;
 
         void addPage(String id, String title, int version, String parent, String space) {
@@ -64,20 +60,9 @@ class DocumentCreationServiceTest {
             }
             pages.put(id, page);
         }
-        void putProperty(String pageId, String key, String json) throws Exception {
-            JsonNode value = M.readTree(json);
-            ObjectNode property = M.createObjectNode(); property.put("id", "1"); property.put("key", key);
-            property.putObject("version").put("number", 1); property.set("value", value);
-            properties.computeIfAbsent(pageId, ignored -> new HashMap<>()).put(key, property);
-        }
         @Override public String getPage(String id) throws IOException {
             ObjectNode page = pages.get(id); if (page == null) throw new ConfluenceApiException(404);
             return M.writeValueAsString(page);
-        }
-        @Override public String getContentProperty(String id, String key) throws IOException {
-            ObjectNode property = properties.getOrDefault(id, Map.of()).get(key);
-            if (property == null) throw new ConfluenceApiException(404);
-            return M.writeValueAsString(property);
         }
         @Override public String createPage(String payload) throws IOException {
             JsonNode in = M.readTree(payload); String id = String.valueOf(nextId++);
@@ -87,8 +72,6 @@ class DocumentCreationServiceTest {
             page.putObject("_links").put("webui", "/pages/viewpage.action?pageId=" + id);
             pages.put(id, page); return M.writeValueAsString(page);
         }
-        @Override public String createContentProperty(String id, String payload) { throw new UnsupportedOperationException(); }
-        @Override public String updateContentProperty(String id, String key, String payload) { throw new UnsupportedOperationException(); }
         @Override public String updatePage(String id, String payload) { throw new UnsupportedOperationException(); }
         @Override public String deletePage(String id) { throw new UnsupportedOperationException(); }
         @Override public String listChildPages(String p, int s, int l) { return "{\"results\":[]}"; }

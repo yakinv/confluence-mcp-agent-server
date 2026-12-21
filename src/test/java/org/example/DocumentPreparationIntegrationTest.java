@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Opt-in end-to-end integration test for template discovery and the draft
- * create/update workflow. The deterministic test content stands in for the
+ * creation and direct-update flow. The deterministic test content stands in for the
  * document that an LLM would prepare from the selected template instructions.
  */
 class DocumentPreparationIntegrationTest {
@@ -81,8 +81,6 @@ class DocumentPreparationIntegrationTest {
             assertEquals(spaceKey, createdPage.path("space").path("key").asText());
             assertTrue(createdPage.path("body").path("storage").path("value").asText()
                     .contains("Prepared using template: " + escapeXml(templateTitle)));
-            assertPropertyMissing(client, pageId, "ai-document");
-            assertPropertyMissing(client, pageId, "ai-document-status-history");
 
             PageService pageService = new PageService(client, draftsParentId);
             var updated = pageService.updatePage(pageId, null, updatedContent, false);
@@ -108,15 +106,6 @@ class DocumentPreparationIntegrationTest {
             } else if (pageId != null) {
                 System.err.println("DocumentPreparationIntegrationTest retained page for diagnosis: page_id=" + pageId);
             }
-        }
-    }
-
-    private static void assertPropertyMissing(ConfluenceClient client, String pageId, String key) throws Exception {
-        try {
-            client.getContentProperty(pageId, key);
-            fail("Expected page " + pageId + " not to contain Content Property " + key);
-        } catch (ConfluenceApiException e) {
-            assertEquals(404, e.statusCode());
         }
     }
 

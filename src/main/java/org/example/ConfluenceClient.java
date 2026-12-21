@@ -306,58 +306,6 @@ public class ConfluenceClient implements ConfluenceGateway {
         return sendRequest("GET", uri, null);
     }
 
-    /**
-     * Reads a Content Property from a Confluence page.
-     */
-    public String getContentProperty(String pageId, String propertyKey)
-            throws IOException, InterruptedException {
-
-        validatePageId(pageId);
-
-        validateContentPropertyKey(propertyKey);
-
-        String encodedKey = URLEncoder.encode(
-                propertyKey,
-                StandardCharsets.UTF_8);
-
-        URI uri = URI.create(config.baseUrl()
-                + "/rest/api/content/" + pageId
-                + "/property/" + encodedKey);
-
-        return sendRequest("GET", uri, null);
-    }
-
-    /** Creates a Content Property on a Confluence page. The payload must contain key and value. */
-    public String createContentProperty(String pageId, String jsonPayload)
-            throws IOException, InterruptedException {
-        validatePageId(pageId);
-        if (jsonPayload == null || jsonPayload.isBlank()) {
-            throw new IllegalArgumentException("Content Property payload must not be empty");
-        }
-        URI uri = URI.create(config.baseUrl() + "/rest/api/content/" + pageId + "/property");
-        return sendRequest("POST", uri, jsonPayload);
-    }
-
-    /** Updates a Content Property using its key and the next property version. */
-    public String updateContentProperty(String pageId, String propertyKey, String jsonPayload)
-            throws IOException, InterruptedException {
-        validatePageId(pageId);
-        validateContentPropertyKey(propertyKey);
-        if (jsonPayload == null || jsonPayload.isBlank()) {
-            throw new IllegalArgumentException("Content Property payload must not be empty");
-        }
-        String encodedKey = URLEncoder.encode(propertyKey, StandardCharsets.UTF_8);
-        URI uri = URI.create(config.baseUrl()
-                + "/rest/api/content/" + pageId + "/property/" + encodedKey);
-        return sendRequest("PUT", uri, jsonPayload);
-    }
-
-    private static void validateContentPropertyKey(String propertyKey) {
-        if (propertyKey == null || !propertyKey.matches("[A-Za-z0-9._-]{1,255}")) {
-            throw new IllegalArgumentException("Invalid Content Property key");
-        }
-    }
-
     public String searchPages(String query) throws IOException, InterruptedException {
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("Search query must not be empty");

@@ -40,7 +40,7 @@ class ElicitationConfirmationProviderTest {
 
     private static ConfirmationRequest request() {
         return new ConfirmationRequest(
-                "approve_document_update", "123", "Тестовая страница", "SPACE",
+                "import_template", "123", "Тестовая страница", "SPACE",
                 "Применение изменений", 5,
                 List.of("оригинал будет обновлён", "рабочая копия будет удалена"),
                 List.of(new ConfirmationField("decision", "Подтвердить операцию?", "string", true,
@@ -275,7 +275,7 @@ class ElicitationConfirmationProviderTest {
         McpSchema.ElicitFormRequest elicitation = transport.lastRequest;
         assertNotNull(elicitation);
         String message = elicitation.message();
-        assertTrue(message.contains("approve_document_update"));
+        assertTrue(message.contains("import_template"));
         assertTrue(message.contains("Тестовая страница"));
         assertTrue(message.contains("123"));
         assertTrue(message.contains("SPACE"));
