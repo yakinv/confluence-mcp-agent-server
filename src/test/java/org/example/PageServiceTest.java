@@ -28,7 +28,7 @@ class PageServiceTest {
     void startServer() throws IOException {
         postCount.set(0);
         parentResponse = """
-                {"id":"123","title":"Parent","space":{"key":"DEV"},"version":{"number":2}}
+                {"id":"123","type":"page","title":"Parent","space":{"key":"DEV"},"version":{"number":2}}
                 """;
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/rest/api/content", exchange -> {
@@ -76,7 +76,7 @@ class PageServiceTest {
     @Test
     void createsPageWithStorageBodyAndReturnsNormalizedResult() throws Exception {
         PageService service = service();
-        var result = service.createPage("New page", "<p>Hello</p>", false);
+        var result = service.createPage("123", "New page", "<p>Hello</p>", false);
 
         assertTrue(result.created());
         assertEquals("456", result.id());
@@ -92,7 +92,7 @@ class PageServiceTest {
 
     @Test
     void dryRunDoesNotPostAndValidatesParent() throws Exception {
-        var result = service().createPage("Child", "<p>Body</p>", true);
+        var result = service().createPage("123", "Child", "<p>Body</p>", true);
         assertFalse(result.created());
         assertNull(result.id());
         assertEquals(0, postCount.get());
@@ -100,14 +100,14 @@ class PageServiceTest {
     }
 
     @Test
-    void derivesSpaceFromConfiguredParentAndCreatesUnderThatParent() throws Exception {
-        service().createPage("Child", "<p>Body</p>", false);
+    void derivesSpaceFromExplicitParentAndCreatesUnderThatParent() throws Exception {
+        service().createPage("123", "Child", "<p>Body</p>", false);
         assertTrue(lastBody.get().contains("\"space\":{\"key\":\"DEV\"}"));
         assertTrue(lastBody.get().contains("\"ancestors\":[{\"id\":\"123\"}]"));
 
         postCount.set(0);
-        parentResponse = "{\"id\":\"123\",\"space\":{\"key\":\"OTHER\"}}";
-        var result = service().createPage("Child", "<p>Body</p>", false);
+        parentResponse = "{\"id\":\"123\",\"type\":\"page\",\"space\":{\"key\":\"OTHER\"}}";
+        var result = service().createPage("123", "Child", "<p>Body</p>", false);
         assertTrue(result.created());
         assertEquals("OTHER", result.spaceKey());
         assertEquals(1, postCount.get());
@@ -117,27 +117,24 @@ class PageServiceTest {
     @Test
     void validatesInputBeforeMakingRequests() {
         assertThrows(IllegalArgumentException.class,
-                () -> service().createPage(" ", "<p>Body</p>", false));
-        assertThrows(IllegalStateException.class,
-                () -> service("../1").createPage("Title", "<p>Body</p>", false));
+                () -> service().createPage("123", " ", "<p>Body</p>", false));
+        assertThrows(IllegalArgumentException.class,
+                () -> service().createPage("../1", "Title", "<p>Body</p>", false));
         assertEquals(0, postCount.get());
     }
 
 
     @Test
-    void refusesToCreateDraftWhenConfiguredParentIsMissing() {
-        assertThrows(IllegalStateException.class,
-                () -> service(null).createPage("Title", "<p>Body</p>", false));
+    void requiresExplicitParentPageId() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service().createPage(null, "Title", "<p>Body</p>", false));
         assertEquals(0, postCount.get());
     }
 
     private PageService service() {
-        return service("123");
+        return new PageService(new ConfluenceClient(new ConfluenceConfig(baseUrl, "test-token",
+                Duration.ofSeconds(2), Duration.ofSeconds(2), 10)));
     }
 
-    private PageService service(String draftsParentId) {
-        var config = new ConfluenceConfig(baseUrl, "test-token",
-                Duration.ofSeconds(2), Duration.ofSeconds(2), 10);
-        return new PageService(new ConfluenceClient(config), draftsParentId);
-    }
+
 }

@@ -15,7 +15,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Opt-in end-to-end integration test for template discovery and the draft
+ * Opt-in end-to-end integration test for template discovery and page
  * creation and direct-update flow. The deterministic test content stands in for the
  * document that an LLM would prepare from the selected template instructions.
  */
@@ -27,7 +27,7 @@ class DocumentPreparationIntegrationTest {
     void discoversTemplateCreatesOrdinaryPageUpdatesAndCleansItUp() throws Exception {
         String spaceKey = requiredEnv("CONFLUENCE_TEST_SPACE_KEY");
         String catalogRootId = requiredEnv("CONFLUENCE_TEST_TEMPLATES_ROOT_ID");
-        String draftsParentId = requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID");
+        String parentPageId = requiredEnv("CONFLUENCE_TEST_PARENT_PAGE_ID");
 
         ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
         TemplateService templateService = new TemplateService(client);
@@ -57,7 +57,7 @@ class DocumentPreparationIntegrationTest {
         assertEquals(spaceKey, templatePage.path("space").path("key").asText());
 
         String suffix = Long.toString(System.currentTimeMillis());
-        String draftTitle = "MCP document preparation integration test " + suffix;
+        String pageTitle = "MCP document preparation integration test " + suffix;
         String initialContent = "<h1>Integration test document</h1>"
                 + "<p>Prepared using template: " + escapeXml(templateTitle) + "</p>"
                 + "<p>Initial deterministic test content " + suffix + "</p>";
@@ -67,8 +67,8 @@ class DocumentPreparationIntegrationTest {
         String pageId = null;
         boolean verified = false;
         try {
-            DocumentCreationService creation = new DocumentCreationService(client, draftsParentId, catalogRootId);
-            var created = creation.createDocument(draftTitle, templateId, templateVersion, initialContent, false);
+            DocumentCreationService creation = new DocumentCreationService(client, catalogRootId);
+            var created = creation.createPageFromTemplate(parentPageId, pageTitle, templateId, templateVersion, initialContent, false);
             assertTrue(created.success(), created.error_message());
             pageId = created.page_id();
             assertNotNull(pageId);
@@ -77,12 +77,12 @@ class DocumentPreparationIntegrationTest {
 
             JsonNode createdPage = MAPPER.readTree(client.getPage(pageId));
             assertEquals(pageId, createdPage.path("id").asText());
-            assertEquals(draftTitle, createdPage.path("title").asText());
+            assertEquals(pageTitle, createdPage.path("title").asText());
             assertEquals(spaceKey, createdPage.path("space").path("key").asText());
             assertTrue(createdPage.path("body").path("storage").path("value").asText()
                     .contains("Prepared using template: " + escapeXml(templateTitle)));
 
-            PageService pageService = new PageService(client, draftsParentId);
+            PageService pageService = new PageService(client);
             var updated = pageService.updatePage(pageId, null, updatedContent, false);
             assertTrue(updated.updated());
             assertEquals(pageId, updated.pageId());

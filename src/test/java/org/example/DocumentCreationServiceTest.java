@@ -17,13 +17,13 @@ class DocumentCreationServiceTest {
     private static final ObjectMapper M = new ObjectMapper();
 
     @Test
-    void createsOrdinaryPageUnderConfiguredDraftParent() throws Exception {
+    void createsOrdinaryPageUnderExplicitParent() throws Exception {
         FakeGateway gateway = new FakeGateway();
         gateway.addPage("99", "Templates root", 1, null, "DOC");
         gateway.addPage("10", "Template", 3, "99", "DOC");
-        gateway.addPage("20", "Drafts", 1, null, "DOC");
-        DocumentCreationService service = new DocumentCreationService(gateway, "20", "99");
-        CreateDocumentResult result = service.createDocument("New spec", "10", 3,
+        gateway.addPage("20", "Target parent", 1, null, "DOC");
+        DocumentCreationService service = new DocumentCreationService(gateway, "99");
+        CreateDocumentResult result = service.createPageFromTemplate("20", "New spec", "10", 3,
                 "<p>Prepared content</p>", false);
 
         assertTrue(result.success(), result.error_message());
@@ -37,9 +37,9 @@ class DocumentCreationServiceTest {
         FakeGateway gateway = new FakeGateway();
         gateway.addPage("99", "Templates root", 1, null, "DOC");
         gateway.addPage("10", "Template", 3, "99", "DOC");
-        gateway.addPage("20", "Drafts", 1, null, "DOC");
-        CreateDocumentResult result = new DocumentCreationService(gateway, "20", "99")
-                .createDocument("New spec", "10", 3, "<p>Content</p>", true);
+        gateway.addPage("20", "Target parent", 1, null, "DOC");
+        CreateDocumentResult result = new DocumentCreationService(gateway, "99")
+                .createPageFromTemplate("20", "New spec", "10", 3, "<p>Content</p>", true);
 
         assertTrue(result.valid(), result.error_message());
         assertFalse(result.success());

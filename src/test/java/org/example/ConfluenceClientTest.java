@@ -20,39 +20,28 @@ class ConfluenceClientTest {
     private HttpServer server;
     private String baseUrl;
     private final AtomicReference<String> lastPath = new AtomicReference<>();
-    private final AtomicReference<String> lastListPagesPath = new AtomicReference<>();
     private final AtomicReference<String> lastAuthorization = new AtomicReference<>();
     private final AtomicReference<String> lastMethod = new AtomicReference<>();
     private final AtomicReference<String> lastRequestBody = new AtomicReference<>();
     private final AtomicInteger responseStatus = new AtomicInteger(404);
     private final AtomicReference<String> responseBody = new AtomicReference<>(
             "diagnostic secret that must not leak");
-    private final AtomicReference<String> listPagesResponseBody = new AtomicReference<>();
 
     @BeforeEach
     void startServer() throws IOException {
         lastPath.set(null);
-        lastListPagesPath.set(null);
         lastAuthorization.set(null);
         lastMethod.set(null);
         lastRequestBody.set(null);
         responseStatus.set(404);
         responseBody.set("diagnostic secret that must not leak");
-        listPagesResponseBody.set(null);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             lastPath.set(exchange.getRequestURI().toString());
-            if ("/rest/api/content".equals(exchange.getRequestURI().getPath())) {
-                lastListPagesPath.set(exchange.getRequestURI().toString());
-            }
             lastAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             lastMethod.set(exchange.getRequestMethod());
             lastRequestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            String configuredBody = "/rest/api/content".equals(exchange.getRequestURI().getPath())
-                    && listPagesResponseBody.get() != null
-                    ? listPagesResponseBody.get()
-                    : responseBody.get();
-            byte[] body = configuredBody.getBytes(StandardCharsets.UTF_8);
+            byte[] body = responseBody.get().getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(responseStatus.get(), body.length);
             try (var output = exchange.getResponseBody()) {
                 output.write(body);
@@ -166,82 +155,6 @@ class ConfluenceClientTest {
         assertTrue(lastPath.get().startsWith("/rest/api/content?"));
         assertTrue(lastPath.get().contains("spaceKey=DOCS"));
         assertEquals("Bearer test-token", lastAuthorization.get());
-    }
-
-    @Test
-    void listsPagesUsingSpaceOfConfiguredDraftsParent() throws IOException, InterruptedException {
-        responseStatus.set(200);
-        responseBody.set("""
-                {"id":"98765","type":"page","title":"Drafts","space":{"key":"SPC"}}
-                """);
-        String pagesJson = """
-                {"results":[{"id":"child-1","type":"page","title":"A child page"}],"start":5,"limit":15,"size":1}
-                """;
-        listPagesResponseBody.set(pagesJson);
-
-        String result = client().listPagesInSpaceOfParent("98765", 5, 15);
-
-        assertEquals(pagesJson, result);
-        String listPath = lastListPagesPath.get();
-        assertNotNull(listPath, "Expected a request to the page-list endpoint; actual last request: " + lastPath.get());
-        assertTrue(listPath.contains("spaceKey=SPC"), "Unexpected list_pages request: " + listPath);
-        assertTrue(listPath.contains("start=5"), "Unexpected list_pages request: " + listPath);
-        assertTrue(listPath.contains("limit=15"), "Unexpected list_pages request: " + listPath);
-    }
-
-    @Test
-    void refusesToListPagesWhenDraftsParentHasNoSpaceKey() {
-        responseStatus.set(200);
-        responseBody.set("{\"id\":\"98765\",\"type\":\"page\",\"title\":\"Drafts\"}");
-
-        IOException error = assertThrows(IOException.class,
-                () -> client().listPagesInSpaceOfParent("98765", 0, 25));
-
-        assertTrue(error.getMessage().contains("Could not determine the space"));
-        assertTrue(lastPath.get().startsWith("/rest/api/content/98765?"));
-    }
-
-    @Test
-    void refusesToListPagesWhenConfluenceReturnsDifferentParentId() {
-        responseStatus.set(200);
-        responseBody.set("{\"id\":\"11111\",\"type\":\"page\",\"space\":{\"key\":\"SPC\"}}");
-
-        IOException error = assertThrows(IOException.class,
-                () -> client().listPagesInSpaceOfParent("98765", 0, 25));
-
-        assertTrue(error.getMessage().contains("unexpected page ID"));
-        assertTrue(lastPath.get().startsWith("/rest/api/content/98765?"));
-    }
-
-    @Test
-    void refusesToListPagesWhenDraftsParentIsNotAConfluencePage() {
-        responseStatus.set(200);
-        responseBody.set("{\"id\":\"98765\",\"type\":\"blogpost\",\"space\":{\"key\":\"SPC\"}}");
-
-        IOException error = assertThrows(IOException.class,
-                () -> client().listPagesInSpaceOfParent("98765", 0, 25));
-
-        assertTrue(error.getMessage().contains("is not a Confluence page"));
-        assertTrue(lastPath.get().startsWith("/rest/api/content/98765?"));
-    }
-
-    @Test
-    void refusesToListPagesWhenDraftsParentResponseIsMalformedJson() {
-        responseStatus.set(200);
-        responseBody.set("not-json");
-
-        IOException error = assertThrows(IOException.class,
-                () -> client().listPagesInSpaceOfParent("98765", 0, 25));
-
-        assertTrue(error.getMessage().contains("Could not parse"));
-        assertTrue(lastPath.get().startsWith("/rest/api/content/98765?"));
-    }
-
-    @Test
-    void rejectsInvalidDraftsParentIdBeforeHttpCall() {
-        assertThrows(IllegalArgumentException.class,
-                () -> client().listPagesInSpaceOfParent("bad/id", 0, 25));
-        assertNull(lastPath.get());
     }
 
     @Test
@@ -369,6 +282,39 @@ class ConfluenceClientTest {
         assertEquals(
                 "/rest/api/content/98765/child/page?start=0&limit=10&expand=space,version,_links",
                 lastPath.get());
+    }
+
+    @Test
+    void searchDefaultsToConfiguredDocumentationSpace() throws Exception {
+        responseStatus.set(200);
+        responseBody.set("{\"results\":[]}");
+        client().searchPages("deploy guide");
+        String cql = java.net.URLDecoder.decode(lastPath.get().split("cql=")[1].split("&")[0], StandardCharsets.UTF_8);
+        assertEquals("text ~ \"deploy guide\" AND space = \"DOCS\"", cql);
+    }
+
+    @Test
+    void searchCanTargetExplicitSpace() throws Exception {
+        responseStatus.set(200);
+        responseBody.set("{\"results\":[]}");
+        client().searchPages("deploy guide", "HR");
+        String cql = java.net.URLDecoder.decode(lastPath.get().split("cql=")[1].split("&")[0], StandardCharsets.UTF_8);
+        assertEquals("text ~ \"deploy guide\" AND space = \"HR\"", cql);
+    }
+
+    @Test
+    void searchWildcardOmitsSpaceRestriction() throws Exception {
+        responseStatus.set(200);
+        responseBody.set("{\"results\":[]}");
+        client().searchPages("deploy guide", "*");
+        String cql = java.net.URLDecoder.decode(lastPath.get().split("cql=")[1].split("&")[0], StandardCharsets.UTF_8);
+        assertEquals("text ~ \"deploy guide\"", cql);
+    }
+
+    @Test
+    void rejectsInvalidExplicitSpaceKeyBeforeHttpCall() {
+        assertThrows(IllegalArgumentException.class, () -> client().searchPages("deploy", "HR SPACE"));
+        assertNull(lastPath.get());
     }
 
     @Test

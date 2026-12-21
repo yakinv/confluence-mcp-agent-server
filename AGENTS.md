@@ -43,10 +43,10 @@ src/
 - `CONFLUENCE_TOKEN` — Personal Access Token; не добавлять его в исходники или коммитируемую конфигурацию.
 - `CONFLUENCE_TEMPLATES_ROOT_ID` — числовой ID корневой страницы каталога шаблонов.
 - `CONFLUENCE_TEMPLATE_FILES_DIR` — локальный каталог JSON-файлов импорта и экспорта шаблонов.
+- `CONFLUENCE_DOCUMENTATION_SPACE_KEY` — ключ основного пространства документации; `search_pages` использует его по умолчанию.
 
 Дополнительные переменные:
 
-- `CONFLUENCE_DRAFTS_PARENT_ID` — числовой ID корневой страницы черновиков. Нужен для `list_pages`, `create_page`, `create_document`, создания рабочих копий и удаления черновиков. Пространство для `list_pages` определяется чтением этой страницы; отдельная настройка пространства не используется.
 - `CONFLUENCE_CONNECT_TIMEOUT_SECONDS` — таймаут подключения, по умолчанию `10`.
 - `CONFLUENCE_REQUEST_TIMEOUT_SECONDS` — таймаут HTTP-запроса, по умолчанию `30`.
 - `CONFLUENCE_SEARCH_LIMIT` — размер выдачи `search_pages`, от `1` до `100`, по умолчанию `10`.
@@ -55,7 +55,7 @@ src/
 
 `CONFLUENCE_DEFAULT_SPACE_KEY`, `CONFLUENCE_PUBLISH_PARENT_ID` и `CONFLUENCE_PUBLISH_TARGETS` не используются. Не возвращайте эти настройки в код или документацию.
 
-Для интеграционных тестов используются отдельные настройки `CONFLUENCE_INTEGRATION_TEST`, `CONFLUENCE_TEST_SPACE_KEY`, `CONFLUENCE_TEST_DRAFTS_PARENT_ID` и, для теста каталога шаблонов, `CONFLUENCE_TEST_TEMPLATES_ROOT_ID`. Тестовые ID не должны подменять production-настройки сервера.
+Для интеграционных тестов используются отдельные настройки `CONFLUENCE_INTEGRATION_TEST`, `CONFLUENCE_TEST_SPACE_KEY`, `CONFLUENCE_TEST_PARENT_PAGE_ID` и, для теста каталога шаблонов, `CONFLUENCE_TEST_TEMPLATES_ROOT_ID`. Тестовые ID не должны подменять production-настройки сервера.
 
 ## Сборка и тестирование
 
@@ -92,7 +92,7 @@ CONFLUENCE_INTEGRATION_TEST=true mvn -Pintegration verify
 Сервер регистрирует 14 инструментов:
 
 - `search_pages` — поиск страниц по тексту.
-- `list_pages` — постраничный список страниц пространства, определяемого по `CONFLUENCE_DRAFTS_PARENT_ID`.
+- `list_pages` — постраничный список страниц пространства, указанного в обязательном параметре `space_key`.
 - `get_page` — чтение страницы по ID.
 - `list_page_versions` — чтение истории версий из Confluence.
 - `get_page_version` — чтение содержимого конкретной исторической версии.
@@ -100,15 +100,15 @@ CONFLUENCE_INTEGRATION_TEST=true mvn -Pintegration verify
 - `list_templates` — список непосредственных дочерних страниц корня шаблонов.
 - `export_template` — экспорт шаблона в локальный JSON-файл.
 - `import_template` — импорт JSON в режиме `create` или `update`; `update` требует Elicitation.
-- `create_page` — создание обычной страницы в папке черновиков; поддерживает `dry_run`.
-- `create_document` — создание обычной страницы на основе шаблона; поддерживает `dry_run`.
+- `create_page` — создание обычной страницы без шаблона под обязательным `parent_page_id`; поддерживает `dry_run`.
+- `create_page_from_template` — создание страницы на основе шаблона под обязательным `parent_page_id`; поддерживает `dry_run`.
 - `update_page` — прямое обновление обычной страницы; поддерживает `dry_run`.
 - `get_page_tree` — рекурсивное чтение структуры страниц от заданного корня.
 - `get_pages` — пакетное чтение содержимого выбранных страниц (1–50).
 
-### Определение пространства для `list_pages`
+### Выбор пространства для `list_pages`
 
-`list_pages` не принимает аргумент `space_key`. Сервер читает страницу `CONFLUENCE_DRAFTS_PARENT_ID`, извлекает её `space.key` и запрашивает страницы этого пространства. Если ID не настроен или некорректен, страница недоступна, либо ответ не содержит ожидаемую страницу и ключ пространства, инструмент возвращает ошибку. Не добавляйте fallback на `CONFLUENCE_DEFAULT_SPACE_KEY` или `CONFLUENCE_TEST_SPACE_KEY`: тестовое пространство задаётся только для интеграционных тестов.
+`list_pages` принимает обязательный аргумент `space_key`. MCP-клиент явно указывает ключ пространства, страницы которого нужно получить. Сервер не хранит пространство по умолчанию и не использует опорную страницу или переменную окружения для его определения. Параметры `start` и `limit` управляют постраничной выдачей.
 
 ### Шаблоны и локальные файлы
 
@@ -131,7 +131,7 @@ CONFLUENCE_INTEGRATION_TEST=true mvn -Pintegration verify
 
 `get_pages` пакетно читает содержимое 1–50 страниц по массиву числовых `page_ids`.
 
-Новые страницы пока создаются под `CONFLUENCE_DRAFTS_PARENT_ID`; изменение этого поведения является отдельной задачей.
+Оба инструмента создания страниц требуют явный `parent_page_id`. Не вводите папку или состояние черновика: новая страница сразу создаётся под указанным родителем.
 
 ### Ссылки на Anchor
 

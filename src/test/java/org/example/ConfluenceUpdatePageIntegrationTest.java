@@ -17,7 +17,7 @@ class ConfluenceUpdatePageIntegrationTest {
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")
     void createsUpdatesReadsBackAndCleansPage() throws Exception {
         ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
-        PageService service = new PageService(client, requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID"));
+        PageService service = new PageService(client);
         String suffix = Long.toString(System.currentTimeMillis());
         String title = "MCP update integration test " + suffix;
         String initialContent = "<p>Initial integration content " + suffix + "</p>";
@@ -25,7 +25,7 @@ class ConfluenceUpdatePageIntegrationTest {
         String pageId = null;
         boolean verified = false;
         try {
-            var created = service.createPage(title, initialContent, false);
+            var created = service.createPage(requiredEnv("CONFLUENCE_TEST_PARENT_PAGE_ID"), title, initialContent, false);
             assertTrue(created.created()); assertNotNull(created.id());
             pageId = created.id();
             assertNotNull(created.version(), "Confluence should return the initial page version");

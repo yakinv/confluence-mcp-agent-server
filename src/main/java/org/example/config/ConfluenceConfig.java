@@ -9,12 +9,19 @@ public record ConfluenceConfig(
         String token,
         Duration connectTimeout,
         Duration requestTimeout,
-        int searchLimit) {
+        int searchLimit,
+        String documentationSpaceKey) {
 
     private static final int DEFAULT_CONNECT_TIMEOUT_SECONDS = 10;
     private static final int DEFAULT_REQUEST_TIMEOUT_SECONDS = 30;
     private static final int DEFAULT_SEARCH_LIMIT = 10;
     private static final int MAX_SEARCH_LIMIT = 100;
+
+    /** Backward-compatible constructor for tests and programmatic clients. */
+    public ConfluenceConfig(String baseUrl, String token, Duration connectTimeout,
+                            Duration requestTimeout, int searchLimit) {
+        this(baseUrl, token, connectTimeout, requestTimeout, searchLimit, "DOCS");
+    }
 
     public ConfluenceConfig {
         if (baseUrl == null || baseUrl.isBlank()) {
@@ -37,6 +44,14 @@ public record ConfluenceConfig(
         if (searchLimit < 1 || searchLimit > MAX_SEARCH_LIMIT) {
             throw new IllegalArgumentException("Search limit must be between 1 and " + MAX_SEARCH_LIMIT);
         }
+        if (documentationSpaceKey == null || documentationSpaceKey.isBlank()
+                || documentationSpaceKey.trim().equals("*")) {
+            throw new IllegalArgumentException("Documentation space key must be a non-empty space key, not '*'");
+        }
+        documentationSpaceKey = documentationSpaceKey.trim();
+        if (!documentationSpaceKey.matches("[A-Za-z0-9_-]{1,255}")) {
+            throw new IllegalArgumentException("Documentation space key must contain 1-255 letters, digits, underscores or hyphens");
+        }
     }
 
     public static ConfluenceConfig fromEnvironment() {
@@ -47,7 +62,8 @@ public record ConfluenceConfig(
                         "CONFLUENCE_CONNECT_TIMEOUT_SECONDS", DEFAULT_CONNECT_TIMEOUT_SECONDS)),
                 Duration.ofSeconds(optionalPositiveInt(
                         "CONFLUENCE_REQUEST_TIMEOUT_SECONDS", DEFAULT_REQUEST_TIMEOUT_SECONDS)),
-                optionalIntInRange("CONFLUENCE_SEARCH_LIMIT", DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT));
+                optionalIntInRange("CONFLUENCE_SEARCH_LIMIT", DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT),
+                requiredEnv("CONFLUENCE_DOCUMENTATION_SPACE_KEY"));
     }
 
     private static String requiredEnv(String name) {

@@ -13,48 +13,38 @@ import java.io.IOException;
 public final class DocumentCreationService {
     private final ConfluenceGateway client;
     private final ObjectMapper mapper;
-    private final String draftsParentId;
     private final String templatesRootPageId;
 
     public DocumentCreationService(ConfluenceGateway client) {
-        this(client, System.getenv("CONFLUENCE_DRAFTS_PARENT_ID"), System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), new ObjectMapper());
+        this(client, System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), new ObjectMapper());
     }
 
-    public DocumentCreationService(ConfluenceGateway client, String draftsParentId) {
-        this(client, draftsParentId, System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), new ObjectMapper());
+    public DocumentCreationService(ConfluenceGateway client, String templatesRootPageId) {
+        this(client, templatesRootPageId, new ObjectMapper());
     }
 
-    public DocumentCreationService(ConfluenceGateway client, String draftsParentId, String templatesRootPageId) {
-        this(client, draftsParentId, templatesRootPageId, new ObjectMapper());
-    }
-
-    DocumentCreationService(
-            ConfluenceGateway client,
-            String draftsParentId,
-            String templatesRootPageId,
-            ObjectMapper mapper) {
+    DocumentCreationService(ConfluenceGateway client, String templatesRootPageId, ObjectMapper mapper) {
         this.client = client;
         this.mapper = mapper;
-        this.draftsParentId = draftsParentId == null || draftsParentId.isBlank()
-                ? null : draftsParentId.trim();
         this.templatesRootPageId = templatesRootPageId == null || templatesRootPageId.isBlank()
                 ? null : templatesRootPageId.trim();
     }
 
-    public CreateDocumentResult createDocument(
+    public CreateDocumentResult createPageFromTemplate(
+            String parentPageId,
             String title,
             String templatePageId,
             int expectedTemplatePageVersion,
             String content,
             boolean dryRun) throws IOException, InterruptedException {
-        validateArguments(title, templatePageId, expectedTemplatePageVersion, content);
+        validateArguments(parentPageId, title, templatePageId, expectedTemplatePageVersion, content);
 
         TemplateLoad template = loadTemplate(title, templatePageId, expectedTemplatePageVersion);
         if (template.error() != null) {
             return template.error();
         }
 
-        ParentLoad parent = resolveDraftsParent(title, templatePageId, template.version());
+        ParentLoad parent = resolveParent(parentPageId, title, templatePageId, template.version());
         if (parent.error() != null) {
             return parent.error();
         }
@@ -62,7 +52,7 @@ public final class DocumentCreationService {
         if (dryRun) {
             return new CreateDocumentResult(false, true, null, title.trim(), parent.spaceKey(),
                     null, null, null, "Validation successful. No page was created.", false,
-                    details("drafts_parent_id", parent.parentId()));
+                    details("parent_page_id", parent.parentId()));
         }
 
         CreateDocumentResult verification = verifyTemplateUnchanged(
@@ -82,7 +72,7 @@ public final class DocumentCreationService {
         // does not attach lifecycle, template-provenance or status-history properties.
         return new CreateDocumentResult(true, true, created.pageId(), title.trim(), parent.spaceKey(),
                 created.pageVersion(), created.pageUrl(), null,
-                "Confluence page created successfully.", false, details("drafts_parent_id", parent.parentId()));
+                "Confluence page created successfully.", false, details("parent_page_id", parent.parentId()));
     }
 
     /** Результат фазы: либо готовый ответ-ошибка, либо версия шаблона и тип документа. */
@@ -91,7 +81,7 @@ public final class DocumentCreationService {
         static TemplateLoad fail(CreateDocumentResult error) { return new TemplateLoad(error, 0); }
     }
 
-    /** Результат фазы: либо готовый ответ-ошибка, либо родительская страница черновиков и пространство. */
+    /** Результат фазы: либо готовый ответ-ошибка, либо выбранная родительская страница и пространство. */
     private record ParentLoad(CreateDocumentResult error, String parentId, String spaceKey) {
         static ParentLoad ok(String parentId, String spaceKey) {
             return new ParentLoad(null, parentId, spaceKey);
@@ -154,22 +144,20 @@ public final class DocumentCreationService {
         return TemplateLoad.ok(actualTemplateVersion);
     }
 
-    private ParentLoad resolveDraftsParent(String title, String templatePageId, int actualTemplateVersion)
+    private ParentLoad resolveParent(String parentId, String title, String templatePageId, int actualTemplateVersion)
             throws InterruptedException {
-        final String parentId;
         final JsonNode parent;
         try {
-            parentId = requireDraftsParentId();
-            parent = readPage(parentId, "configured drafts parent");
+            parent = readPage(parentId, "selected parent");
         } catch (RuntimeException | IOException e) {
-            return ParentLoad.fail(error("DRAFTS_PARENT_UNAVAILABLE", safeMessage(e), isRetryable(e),
+            return ParentLoad.fail(error("PARENT_PAGE_UNAVAILABLE", safeMessage(e), isRetryable(e),
                     title, null, templatePageId, actualTemplateVersion, null));
         }
         String actualParentId = parent.path("id").asText("");
         String spaceKey = parent.path("space").path("key").asText("");
         if (!"page".equals(parent.path("type").asText())
                 || !parentId.equals(actualParentId) || spaceKey.isBlank()) {
-            return ParentLoad.fail(error("DRAFTS_PARENT_UNAVAILABLE", "Could not verify the configured drafts parent page and its space.",
+            return ParentLoad.fail(error("PARENT_PAGE_UNAVAILABLE", "Could not verify the selected parent page and its space.",
                     false, title, null, templatePageId, actualTemplateVersion, null));
         }
         return ParentLoad.ok(parentId, spaceKey);
@@ -254,8 +242,8 @@ public final class DocumentCreationService {
                     title, spaceKey, templatePageId, actualTemplateVersion,
                     details("creation_outcome_may_be_uncertain", true,
                             "failed_step", "create_page",
-                            "drafts_parent_page_id", parentId,
-                            "manual_check", "Wait at least the configured CONFLUENCE_REQUEST_TIMEOUT_SECONDS plus a margin, then list the child pages of drafts parent '"
+                            "parent_page_id", parentId,
+                            "manual_check", "Wait at least the configured CONFLUENCE_REQUEST_TIMEOUT_SECONDS plus a margin, then list the child pages of parent page '"
                                     + parentId + "' with get_page and check candidates for an exact title match '" + title.trim()
                                     + "'. A retry is allowed only if no candidate exists; never retry when a candidate or ambiguity remains.")));
         }
@@ -308,17 +296,10 @@ public final class DocumentCreationService {
         return number;
     }
 
-    private String requireDraftsParentId() {
-        if (draftsParentId == null) {
-            throw new IllegalStateException("Environment variable CONFLUENCE_DRAFTS_PARENT_ID must be set");
+    private static void validateArguments(String parentPageId, String title, String templatePageId, int templateVersion, String content) {
+        if (parentPageId == null || !parentPageId.matches("\\d+")) {
+            throw new IllegalArgumentException("parent_page_id must contain digits only");
         }
-        if (!draftsParentId.matches("\\d+")) {
-            throw new IllegalStateException("CONFLUENCE_DRAFTS_PARENT_ID must contain digits only");
-        }
-        return draftsParentId;
-    }
-
-    private static void validateArguments(String title, String templatePageId, int templateVersion, String content) {
         if (title == null || title.isBlank() || title.length() > 255) {
             throw new IllegalArgumentException("title must be non-empty and not exceed 255 characters");
         }

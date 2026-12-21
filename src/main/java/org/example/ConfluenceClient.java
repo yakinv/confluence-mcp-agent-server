@@ -193,39 +193,6 @@ public class ConfluenceClient implements ConfluenceGateway {
         return pageIdCount > 1;
     }
 
-    /** Lists pages in the space containing the configured drafts parent page. */
-    public String listPagesInSpaceOfParent(String parentPageId, int start, int limit)
-            throws IOException, InterruptedException {
-        validatePageId(parentPageId);
-        if (start < 0) {
-            throw new IllegalArgumentException("start must be zero or greater");
-        }
-        if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit must be between 1 and 100");
-        }
-        String parentJson = getPage(parentPageId);
-        final JsonNode parent;
-        try {
-            parent = MAPPER.readTree(parentJson);
-        } catch (JsonProcessingException e) {
-            throw new IOException("Could not parse the configured drafts parent page returned by Confluence", e);
-        }
-        String returnedId = parent.path("id").asText("");
-        if (!parentPageId.equals(returnedId)) {
-            throw new IOException("Confluence returned an unexpected page ID for the configured drafts parent");
-        }
-        if (!"page".equals(parent.path("type").asText())) {
-            throw new IOException("The configured drafts parent " + parentPageId
-                    + " is not a Confluence page; list_pages cannot determine its space");
-        }
-        String spaceKey = parent.path("space").path("key").asText("");
-        if (spaceKey.isBlank()) {
-            throw new IOException("Could not determine the space of the configured drafts parent page "
-                    + parentPageId + "; list_pages cannot continue");
-        }
-        return listPages(spaceKey, start, limit);
-    }
-
     /** Lists pages in a space, with explicit pagination. */
     public String listPages(String spaceKey, int start, int limit) throws IOException, InterruptedException {
         if (spaceKey == null || !spaceKey.matches("[A-Za-z0-9_-]{1,255}")) {
@@ -306,7 +273,13 @@ public class ConfluenceClient implements ConfluenceGateway {
         return sendRequest("GET", uri, null);
     }
 
+    /** Searches in the configured documentation space by default. Use '*' for a global search. */
     public String searchPages(String query) throws IOException, InterruptedException {
+        return searchPages(query, null);
+    }
+
+    /** Searches in an explicit space, the configured default (null), or globally ('*'). */
+    public String searchPages(String query, String spaceKey) throws IOException, InterruptedException {
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("Search query must not be empty");
         }
@@ -314,8 +287,17 @@ public class ConfluenceClient implements ConfluenceGateway {
         String escapedQuery = query
                 .replace("\\", "\\\\")
                 .replace("\"", "\\\"");
-        String cql = "text ~ \"" + escapedQuery + "\"";
-        String encodedCql = URLEncoder.encode(cql, StandardCharsets.UTF_8);
+        StringBuilder cql = new StringBuilder("text ~ \"").append(escapedQuery).append("\"");
+        if (spaceKey == null || spaceKey.isBlank()) {
+            cql.append(" AND space = \"").append(config.documentationSpaceKey()).append("\"");
+        } else if (!"*".equals(spaceKey.trim())) {
+            String normalizedSpaceKey = spaceKey.trim();
+            if (!normalizedSpaceKey.matches("[A-Za-z0-9_-]{1,255}")) {
+                throw new IllegalArgumentException("Space key must contain 1-255 letters, digits, underscores or hyphens");
+            }
+            cql.append(" AND space = \"").append(normalizedSpaceKey).append("\"");
+        }
+        String encodedCql = URLEncoder.encode(cql.toString(), StandardCharsets.UTF_8);
         URI uri = URI.create(config.baseUrl()
                 + "/rest/api/content/search?cql=" + encodedCql
                 + "&limit=" + config.searchLimit());

@@ -9,22 +9,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Opt-in integration test. It creates a real page, so it only runs when
- * CONFLUENCE_INTEGRATION_TEST=true is explicitly set and CONFLUENCE_TEST_DRAFTS_PARENT_ID
- * points to a root page in CONFLUENCE_TEST_SPACE_KEY.
+ * CONFLUENCE_INTEGRATION_TEST=true is explicitly set and CONFLUENCE_TEST_PARENT_PAGE_ID
+ * points to a page in CONFLUENCE_TEST_SPACE_KEY.
  */
 class ConfluenceCreatePageIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")
-    void createsPageInConfiguredTestSpaceAndReadsItBack() throws Exception {
+    void createsPageUnderExplicitParentAndReadsItBack() throws Exception {
         ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
-        PageService service = new PageService(client, requiredEnv("CONFLUENCE_TEST_DRAFTS_PARENT_ID"));
+        PageService service = new PageService(client);
         String title = "MCP integration test " + System.currentTimeMillis();
         String content = "<p>Created by the Confluence MCP integration test.</p>";
         String pageId = null;
         boolean verified = false;
         try {
-            var created = service.createPage(title, content, false);
+            var created = service.createPage(requiredEnv("CONFLUENCE_TEST_PARENT_PAGE_ID"), title, content, false);
             assertTrue(created.created()); assertNotNull(created.id());
             pageId = created.id();
             assertEquals(title, created.title()); assertFalse(created.spaceKey().isBlank());
