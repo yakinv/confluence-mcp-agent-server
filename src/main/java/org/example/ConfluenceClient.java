@@ -15,6 +15,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.stream.Collectors;
 
 /** Small HTTP client for the Confluence Data Center REST API. */
 public class ConfluenceClient implements ConfluenceGateway {
@@ -302,6 +304,72 @@ public class ConfluenceClient implements ConfluenceGateway {
                 + "/rest/api/content/search?cql=" + encodedCql
                 + "&limit=" + config.searchLimit());
         return sendRequest("GET", uri, null);
+    }
+
+    /**
+     * Resolves a batch of page ids to pages in a single CQL query
+     * ({@code id in (...) AND type = page}).
+     *
+     * <p>Each id matches at most one page, so the result set is bounded by the
+     * number of ids. Ids absent from the results are unavailable, deleted, or not pages.
+     */
+    @Override
+    public String searchPagesByIds(List<String> pageIds) throws IOException, InterruptedException {
+        if (pageIds == null || pageIds.isEmpty()) {
+            throw new IllegalArgumentException("pageIds must not be empty");
+        }
+        for (String id : pageIds) {
+            validatePageId(id);
+        }
+        String inList = pageIds.stream()
+                .map(id -> "\"" + id + "\"")
+                .collect(Collectors.joining(", "));
+        return searchByCql("id in (" + inList + ") AND type = page");
+    }
+
+    /**
+     * Resolves a batch of (title, space) references to pages in a single CQL query
+     * ({@code title in (...) AND space in (...) AND type = page}).
+     *
+     * <p>The query returns the cross product of the given titles and spaces; callers
+     * must match results back to their exact (title, space) pair and treat more than
+     * one match for a pair as ambiguous.
+     */
+    @Override
+    public String searchPagesByTitles(List<String> titles, List<String> spaceKeys) throws IOException, InterruptedException {
+        if (titles == null || titles.isEmpty()) {
+            throw new IllegalArgumentException("titles must not be empty");
+        }
+        if (spaceKeys == null || spaceKeys.isEmpty()) {
+            throw new IllegalArgumentException("spaceKeys must not be empty");
+        }
+        String titleList = titles.stream()
+                .map(title -> { if (title == null || title.isBlank()) throw new IllegalArgumentException("title must not be blank");
+                    return "\"" + escapeCql(title) + "\""; })
+                .collect(Collectors.joining(", "));
+        String spaceList = spaceKeys.stream()
+                .map(space -> {
+                    if (space == null || !space.matches("[A-Za-z0-9_-]{1,255}")) {
+                        throw new IllegalArgumentException("spaceKey must contain 1-255 letters, digits, underscores or hyphens");
+                    }
+                    return "\"" + space + "\"";
+                })
+                .collect(Collectors.joining(", "));
+        return searchByCql("title in (" + titleList + ") AND space in (" + spaceList + ") AND type = page");
+    }
+
+    /** Runs a CQL search with the shared expand set and a result cap of 200. */
+    private String searchByCql(String cql) throws IOException, InterruptedException {
+        String encodedCql = URLEncoder.encode(cql, StandardCharsets.UTF_8);
+        URI uri = URI.create(config.baseUrl()
+                + "/rest/api/content/search?cql=" + encodedCql
+                + "&limit=200&expand=space,_links");
+        return sendRequest("GET", uri, null);
+    }
+
+    /** Escapes a value for use inside a CQL string literal (backslash, then double quote). */
+    private static String escapeCql(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /** Sends an HTTP request and applies shared timeout, headers, and error handling. */

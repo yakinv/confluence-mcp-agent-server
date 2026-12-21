@@ -1,6 +1,7 @@
 package org.example;
 
 import java.io.IOException;
+import java.util.List;
 
 public interface ConfluenceGateway {
 
@@ -46,6 +47,32 @@ public interface ConfluenceGateway {
      */
     String listAttachments(String pageId, int start, int limit)
             throws IOException, InterruptedException;
+
+    /**
+     * Resolves a batch of page ids to pages in a single CQL query
+     * ({@code id in (...) AND type = page}).
+     *
+     * <p>Used to resolve id-based internal links without one request per target.
+     * Returns the standard Confluence search response; ids absent from the results
+     * are unavailable, deleted, or not pages.
+     */
+    default String searchPagesByIds(List<String> pageIds)
+            throws IOException, InterruptedException {
+        throw new UnsupportedOperationException("Batch id search is not supported by this gateway");
+    }
+
+    /**
+     * Resolves a batch of (title, space) references to pages in a single CQL query
+     * ({@code title in (...) AND space in (...) AND type = page}).
+     *
+     * <p>Used to resolve title-based internal links without one request per target.
+     * Callers must match results back to their exact (title, space) pair and treat
+     * more than one match for a pair as ambiguous.
+     */
+    default String searchPagesByTitles(List<String> titles, List<String> spaceKeys)
+            throws IOException, InterruptedException {
+        throw new UnsupportedOperationException("Batch title search is not supported by this gateway");
+    }
 
     String absoluteConfluenceUrl(String url);
 }

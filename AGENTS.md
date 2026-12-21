@@ -77,7 +77,7 @@ mvn test
 CONFLUENCE_INTEGRATION_TEST=true mvn -Pintegration verify
 ```
 
-Результат сборки: `target/confluence-mcp-server-1.0-SNAPSHOT-jar-with-dependencies.jar`.
+Результат сборки: `target/confluence-mcp-agent-server-1.0-SNAPSHOT-jar-with-dependencies.jar`.
 
 `mvn clean` может завершиться ошибкой, если JAR заблокирован запущенным MCP-сервером. В таком случае остановите сервер либо используйте `mvn test` / `mvn package` без `clean`.
 
@@ -89,7 +89,7 @@ CONFLUENCE_INTEGRATION_TEST=true mvn -Pintegration verify
 
 ## Инструменты MCP
 
-Сервер регистрирует 14 инструментов:
+Сервер регистрирует 15 инструментов:
 
 - `search_pages` — поиск страниц по тексту.
 - `list_pages` — постраничный список страниц пространства, указанного в обязательном параметре `space_key`.
@@ -105,6 +105,7 @@ CONFLUENCE_INTEGRATION_TEST=true mvn -Pintegration verify
 - `update_page` — прямое обновление обычной страницы; поддерживает `dry_run`.
 - `get_page_tree` — рекурсивное чтение структуры страниц от заданного корня.
 - `get_pages` — пакетное чтение содержимого выбранных страниц (1–50).
+- `get_outgoing_links` — чтение исходящих ссылок страницы (страницы, на которые она ссылается).
 
 ### Выбор пространства для `list_pages`
 
@@ -130,6 +131,8 @@ CONFLUENCE_INTEGRATION_TEST=true mvn -Pintegration verify
 `get_page_tree` рекурсивно возвращает структуру страниц от `root_page_id` с ID, заголовком, родителем, версией, глубиной и URL. Содержимое не загружается. `max_depth` по умолчанию равен 5, допустимый диапазон — 0–20.
 
 `get_pages` пакетно читает содержимое 1–50 страниц по массиву числовых `page_ids`.
+
+`get_outgoing_links` читает `body.storage` страницы (фрагмент Storage Format, парсится как XML через JDK DOM) и возвращает страницы, на которые она ссылается. Различает три типа связей: `page_link` (обычная ссылка `ac:link`/`ri:page` или legacy `<a href>`), `include_page` (макрос Include Page), `excerpt_include` (макрос Excerpt Include). Внешние ссылки, вложения (`ri:attachment`) и якоря (`ri:anchor`) не учитываются. Ссылки по ID и по заголовку разрешаются пакетно (CQL `id in (...) AND type = page` и `title in (...) AND space in (...) AND type = page`), поэтому число REST-запросов не зависит от числа ссылок. Для каждой связи возвращаются `type`, `count` (число упоминаний), `resolved` и цель (`id`, `title`, `space_key`, `url`); неразрешённые (не найдены, неоднозначны, удалены или ведут на саму страницу) помечаются `resolved=false` с пояснением `note`. Порядок ссылок сохраняется; при превышении лимита 200 уникальных связей возвращается `truncated=true`. Инструмент ничего не изменяет.
 
 Оба инструмента создания страниц требуют явный `parent_page_id`. Не вводите папку или состояние черновика: новая страница сразу создаётся под указанным родителем.
 

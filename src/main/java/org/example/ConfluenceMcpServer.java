@@ -11,6 +11,7 @@ import org.example.service.PageService;
 import org.example.service.UpdatePageException;
 import org.example.service.DocumentCreationService;
 import org.example.service.PageTreeService;
+import org.example.service.OutgoingLinksService;
 import io.modelcontextprotocol.server.McpServer;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServer;
@@ -85,6 +86,7 @@ public class ConfluenceMcpServer {
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
         server.addTool(withLogging("get_page_tree", createGetPageTreeTool(confluenceClient)));
         server.addTool(withLogging("get_pages", createGetPagesTool(confluenceClient)));
+        server.addTool(withLogging("get_outgoing_links", createGetOutgoingLinksTool(confluenceClient)));
 
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
@@ -92,7 +94,7 @@ public class ConfluenceMcpServer {
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, list_page_versions, get_page_version, get_page_template, "
                 + "list_templates, export_template, import_template, create_page, create_page_from_template, update_page, "
-                + "get_page_tree, get_pages. "
+                + "get_page_tree, get_pages, get_outgoing_links. "
                 + "Elicitation: requestTimeout={}s, maxConcurrent={}",
                 elicitationConfig.requestTimeout().toSeconds(), elicitationConfig.maxConcurrent());
 
@@ -674,6 +676,28 @@ private static McpSchema.CallToolResult failure(Exception e) {
                         int maxDepth = getOptionalInteger(args, "max_depth", 5);
                         if (maxDepth < 0 || maxDepth > 20) throw new IllegalArgumentException("max_depth must be between 0 and 20");
                         return success(new PageTreeService(client).getTree(rootId, maxDepth));
+                    } catch (Exception e) { return failure(e); }
+                }).build();
+    }
+
+    private static McpServerFeatures.SyncToolSpecification createGetOutgoingLinksTool(ConfluenceClient client) {
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "properties", Map.of(
+                        "page_id", Map.of("type", "string", "description", "Числовой ID страницы Confluence")),
+                "required", List.of("page_id"));
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(McpSchema.Tool.builder("get_outgoing_links", schema)
+                        .description("Возвращает исходящие связи страницы: страницы, на которые она ссылается в body.storage. "
+                                + "Различает типы связей: page_link (обычная ссылка), include_page (макрос Include Page), excerpt_include (макрос Excerpt Include). "
+                                + "Внешние ссылки, вложения и якоря не учитываются. Ссылки по ID и по заголовку разрешаются пакетно (CQL id in / title in, type=page); "
+                                + "для каждой связи возвращаются тип, число упоминаний и цель (id, заголовок, пространство, URL); неразрешённые помечаются resolved=false с пояснением. "
+                                + "Порядок ссылок сохраняется; при превышении лимита возвращается truncated=true. Ничего не изменяет.")
+                        .build())
+                .callHandler((exchange, request) -> {
+                    try {
+                        String pageId = getRequiredString(request.arguments(), "page_id");
+                        return success(new OutgoingLinksService(client).getOutgoingLinks(pageId));
                     } catch (Exception e) { return failure(e); }
                 }).build();
     }

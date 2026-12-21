@@ -138,6 +138,6 @@ rem     }
 rem   }
 rem
 rem Если JAR ещё не собран — сначала выполните: mvn clean package
-java -jar "target\confluence-mcp-server-1.0-SNAPSHOT-jar-with-dependencies.jar"
+java -jar "target\confluence-mcp-agent-server-1.0-SNAPSHOT-jar-with-dependencies.jar"
 
 endlocal
