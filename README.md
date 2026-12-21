@@ -76,7 +76,7 @@ set "CONFLUENCE_TEMPLATE_FILES_DIR=%CD%\template-files"
 
 HTTP-клиент использует Bearer PAT, общие таймауты и безопасные сообщения об HTTP-ошибках.
 
-`list_documents` остаётся возможной будущей функцией. Для частичных сбоев обновления оригинала рабочая копия сохраняется для ручной диагностики; автоматический слепой повтор PUT не выполняется.
+`list_documents` остаётся возможной будущей функцией.
 
 
 ### Каталог шаблонов (`list_templates`)
@@ -173,16 +173,26 @@ mvn -Dtest=DocumentPreparationIntegrationTest test
 Для проверки обновления на реальном сервере запусти `ConfluenceUpdatePageIntegrationTest` в IDEA с теми же тестовыми переменными окружения (`CONFLUENCE_TEST_PARENT_PAGE_ID`). Тест создаёт страницу в `CONFLUENCE_TEST_SPACE_KEY`, обновляет её, повторно читает страницу и проверяет содержимое и номер версии. Он оставляет страницу в Confluence. Из терминала: `mvn -Dtest=ConfluenceUpdatePageIntegrationTest test`.
 
 
-### Сквозной тест обновления страницы (`ConfluenceDocumentUpdateIT`)
+## Чтение исходящих ссылок (`get_outgoing_links`)
 
-Тест проверяет создание рабочей копии, изменение оригинала после фиксации baseline, единственный запрос Elicitation на принудительную замену, применение содержимого рабочей копии, сохранение родителя оригинала и удаление рабочей копии. При успешном завершении тест удаляет созданный оригинал; при ошибке оставляет известные страницы для диагностики и печатает их ID.
+Инструмент `get_outgoing_links` читает `body.storage` страницы по числовому `page_id` и возвращает страницы, на которые она ссылается. Только чтение: страница не изменяется.
 
-Для запуска через Maven нужны `CONFLUENCE_INTEGRATION_TEST=true`, `CONFLUENCE_TEST_SPACE_KEY`, `CONFLUENCE_TEST_PARENT_PAGE_ID`, `CONFLUENCE_BASE_URL` и `CONFLUENCE_TOKEN`:
+Различает три типа связей:
 
-```powershell
-$env:CONFLUENCE_INTEGRATION_TEST = "true"
-mvn -Pintegration -Dit.test=ConfluenceDocumentUpdateIT verify
-Remove-Item Env:CONFLUENCE_INTEGRATION_TEST
+- `page_link` — обычная ссылка на страницу (`ac:link` / `ri:page` или legacy `<a href>`);
+- `include_page` — макрос Include Page;
+- `excerpt_include` — макрос Excerpt Include.
+
+Внешние ссылки, вложения (`ri:attachment`) и якоря (`ri:anchor`) не учитываются.
+
+Ссылки разрешаются пакетно: все ссылки по ID — одним CQL-запросом `id in (...) AND type = page`, все по заголовку — одним `title in (...) AND space in (...) AND type = page`, поэтому число REST-запросов не зависит от числа ссылок. Для каждой связи возвращаются `type`, `count` (число упоминаний), `resolved` и цель (`id`, `title`, `space_key`, `url`). Неразрешённые (не найдены, неоднозначны, удалены или ведут на саму страницу) помечаются `resolved=false` с пояснением `note`. Порядок ссылок сохраняется; при более чем 200 уникальных связей возвращается `truncated=true` и выдача обрезается до 200.
+
+Пример аргументов:
+
+```json
+{
+  "page_id": "123456"
+}
 ```
 
 ## Обновление существующего документа
