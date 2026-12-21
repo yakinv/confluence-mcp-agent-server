@@ -688,7 +688,7 @@ private static McpSchema.CallToolResult failure(Exception e) {
                 "required", List.of("page_id"));
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("get_outgoing_links", schema)
-                        .description("Возвращает исходящие связи страницы: страницы, на которые она ссылается в body.storage. "
+                        .description("Возвращает исходящие связи страницы: список ссылок на другие страницы Confluence, найденных в body.storage. "
                                 + "Различает типы связей: page_link (обычная ссылка), include_page (макрос Include Page), excerpt_include (макрос Excerpt Include). "
                                 + "Внешние ссылки, вложения и якоря не учитываются. Ссылки по ID и по заголовку разрешаются пакетно (CQL id in / title in, type=page); "
                                 + "для каждой связи возвращаются тип, число упоминаний и цель (id, заголовок, пространство, URL); неразрешённые помечаются resolved=false с пояснением. "
