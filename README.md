@@ -1,5 +1,7 @@
 # Confluence MCP Server
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/yakinv/confluence-mcp-agent-server)](https://m8ven.ai/mcp/yakinv/confluence-mcp-agent-server?s=readme)
+
 Локальный MCP-сервер на Java для Confluence Data Center / Server 8.2.3, работающий через STDIO.
 
 ## Требования
@@ -198,3 +200,7 @@ mvn -Dtest=DocumentPreparationIntegrationTest test
 ## Обновление существующего документа
 
 Агент формирует предложение и согласует его с пользователем в диалоге VeAI. После подтверждения агент обновляет оригинальную страницу через `update_page`. История изменений хранится средствами Confluence. Рабочие копии, `ai-document-update` и собственные статусы MCP не используются.
+
+## Лицензия
+
+Проект распространяется под лицензией MIT — см. файл [LICENSE](LICENSE).
