@@ -35,15 +35,15 @@ public class ConfluenceMcpServer {
     private static final Logger log = LoggerFactory.getLogger(ConfluenceMcpServer.class);
 
     public static void main(String[] args) throws Exception {
+        // Конфигурация разрешается лениво при первом вызове инструмента,
+        // поэтому сервер стартует и регистрирует инструменты даже без
+        // настроенного Confluence; ошибка конфигурации проявляется при
+        // первом реальном запросе.
         ConfluenceClient confluenceClient = new ConfluenceClient();
         TemplateService templateService = new TemplateService(confluenceClient);
-        String templatesRootId = requiredTemplatesRootId();
-        String templateFilesDirectory = System.getenv("CONFLUENCE_TEMPLATE_FILES_DIR");
-        if (templateFilesDirectory == null || templateFilesDirectory.isBlank()) {
-            throw new IllegalStateException("Environment variable is not set: CONFLUENCE_TEMPLATE_FILES_DIR");
-        }
         TemplateFileService templateFileService = new TemplateFileService(
-                confluenceClient, templatesRootId, templateFilesDirectory);
+                confluenceClient, ConfluenceMcpServer::requiredTemplatesRootId,
+                () -> System.getenv("CONFLUENCE_TEMPLATE_FILES_DIR"));
 
         // Elicitation infrastructure (Phase 1.5): validated fail-fast at
         // startup. The request timeout is applied globally to the SDK; the
@@ -71,9 +71,9 @@ public class ConfluenceMcpServer {
         server.addTool(withLogging("list_page_versions", createListPageVersionsTool(confluenceClient)));
         server.addTool(withLogging("get_page_version", createGetPageVersionTool(confluenceClient)));
         server.addTool(withLogging("get_page_template", createGetPageTemplateTool(
-                confluenceClient, templateService, () -> templatesRootId)));
+                confluenceClient, templateService, ConfluenceMcpServer::requiredTemplatesRootId)));
         server.addTool(withLogging("list_templates", createListTemplatesTool(
-                () -> templatesRootId,
+                ConfluenceMcpServer::requiredTemplatesRootId,
                 templateService::listTemplates
         )));
         server.addTool(withLogging("export_template", createExportTemplateTool(templateFileService)));
@@ -82,7 +82,7 @@ public class ConfluenceMcpServer {
                         new ExchangeElicitationTransport(exchange), elicitationSemaphore).confirm(req))));
         PageService pageService = new PageService(confluenceClient);
         server.addTool(withLogging("create_page", createCreatePageTool(pageService)));
-        DocumentCreationService documentCreationService = new DocumentCreationService(confluenceClient, templatesRootId);
+        DocumentCreationService documentCreationService = new DocumentCreationService(confluenceClient);
         server.addTool(withLogging("create_page_from_template", createCreatePageFromTemplateTool(documentCreationService)));
         server.addTool(withLogging("update_page", createUpdatePageTool(pageService)));
         server.addTool(withLogging("get_page_tree", createGetPageTreeTool(confluenceClient)));
@@ -92,10 +92,12 @@ public class ConfluenceMcpServer {
         // В STDIO нельзя писать служебные сообщения в stdout:
         // stdout используется для обмена сообщениями MCP.
         // slf4j-simple по умолчанию пишет в stderr (см. simplelogger.properties).
+        logMissingConfiguration();
         log.info("Confluence MCP server started. Registered tools: "
                 + "search_pages, list_pages, get_page, list_page_versions, get_page_version, get_page_template, "
                 + "list_templates, export_template, import_template, create_page, create_page_from_template, update_page, "
                 + "get_page_tree, get_pages, get_outgoing_links. "
+                + "Configuration is resolved lazily on first tool use. "
                 + "Elicitation: requestTimeout={}s, maxConcurrent={}",
                 elicitationConfig.requestTimeout().toSeconds(), elicitationConfig.maxConcurrent());
 
@@ -383,6 +385,30 @@ public class ConfluenceMcpServer {
             throw new IllegalStateException("CONFLUENCE_TEMPLATES_ROOT_ID must contain digits only");
         }
         return value.trim();
+    }
+
+    /**
+     * Логирует (без падения) отсутствующие обязательные переменные
+     * окружения: валидация отложена до первого вызова инструмента, но
+     * неверная конфигурация должна быть видна при старте.
+     */
+    private static void logMissingConfiguration() {
+        StringBuilder missing = new StringBuilder();
+        for (String name : List.of("CONFLUENCE_BASE_URL", "CONFLUENCE_TOKEN",
+                "CONFLUENCE_DOCUMENTATION_SPACE_KEY", "CONFLUENCE_TEMPLATES_ROOT_ID",
+                "CONFLUENCE_TEMPLATE_FILES_DIR")) {
+            String value = System.getenv(name);
+            if (value == null || value.isBlank()) {
+                if (missing.length() > 0) {
+                    missing.append(", ");
+                }
+                missing.append(name);
+            }
+        }
+        if (missing.length() > 0) {
+            log.warn("Missing required environment variables (tools will fail until they are set): {}",
+                    missing);
+        }
     }
 
     @FunctionalInterface

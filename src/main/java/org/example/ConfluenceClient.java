@@ -16,6 +16,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /** Small HTTP client for the Confluence Data Center REST API. */
@@ -24,23 +25,36 @@ public class ConfluenceClient implements ConfluenceGateway {
     private static final Logger log = LoggerFactory.getLogger(ConfluenceClient.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final HttpClient httpClient;
-    private final ConfluenceConfig config;
-    private final String authorization;
+    private final Supplier<ConfluenceConfig> configSupplier;
+    private volatile ConfluenceConfig config;
+    private volatile String authorization;
+    private volatile HttpClient httpClient;
 
     public ConfluenceClient() {
-        this(ConfluenceConfig.fromEnvironment());
+        this.configSupplier = ConfluenceConfig::fromEnvironment;
     }
 
     ConfluenceClient(ConfluenceConfig config) {
-        this.config = config;
-        this.authorization = "Bearer " + config.token();
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(config.connectTimeout())
-                .build();
+        this.configSupplier = () -> config;
+    }
+
+    /**
+     * Resolves the environment configuration lazily on first use, so the
+     * server can start and register its tools without a configured
+     * Confluence; a missing configuration surfaces on the first request.
+     */
+    private synchronized void resolve() {
+        if (config == null) {
+            config = configSupplier.get();
+            authorization = "Bearer " + config.token();
+            httpClient = HttpClient.newBuilder()
+                    .connectTimeout(config.connectTimeout())
+                    .build();
+        }
     }
 
     public String getPage(String pageId) throws IOException, InterruptedException {
+        resolve();
         validatePageId(pageId);
         URI uri = URI.create(config.baseUrl()
                 + "/rest/api/content/" + pageId
@@ -51,6 +65,7 @@ public class ConfluenceClient implements ConfluenceGateway {
     /** Lists historical versions of a page using Confluence's version endpoint. */
     @Override
     public String listPageVersions(String pageId, int start, int limit) throws IOException, InterruptedException {
+        resolve();
         validatePageId(pageId);
         if (start < 0) {
             throw new IllegalArgumentException("start must be zero or greater");
@@ -66,6 +81,7 @@ public class ConfluenceClient implements ConfluenceGateway {
     /** Reads a specific historical page version without relying on the current page representation. */
     @Override
     public String getPageVersion(String pageId, int version) throws IOException, InterruptedException {
+        resolve();
         validatePageId(pageId);
         if (version < 1) {
             throw new IllegalArgumentException("version must be positive");
@@ -79,6 +95,7 @@ public class ConfluenceClient implements ConfluenceGateway {
     /** Moves a current page to the Confluence trash (does not purge it permanently). */
     @Override
     public String deletePage(String pageId) throws IOException, InterruptedException {
+        resolve();
         validatePageId(pageId);
         URI uri = URI.create(config.baseUrl() + "/rest/api/content/" + pageId);
         return sendRequest("DELETE", uri, null);
@@ -86,6 +103,7 @@ public class ConfluenceClient implements ConfluenceGateway {
 
     /** Creates a Confluence page from a JSON payload in Storage Format. */
     public String createPage(String jsonPayload) throws IOException, InterruptedException {
+        resolve();
         if (jsonPayload == null || jsonPayload.isBlank()) {
             throw new IllegalArgumentException("Page payload must not be empty");
         }
@@ -95,6 +113,7 @@ public class ConfluenceClient implements ConfluenceGateway {
 
     /** Updates an existing Confluence page from a JSON payload. */
     public String updatePage(String pageId, String jsonPayload) throws IOException, InterruptedException {
+        resolve();
         validatePageId(pageId);
         if (jsonPayload == null || jsonPayload.isBlank()) {
             throw new IllegalArgumentException("Page payload must not be empty");
@@ -105,6 +124,7 @@ public class ConfluenceClient implements ConfluenceGateway {
 
     /** Converts a Confluence webui link into an absolute URL, preserving configured context paths. */
     public String absoluteConfluenceUrl(String webui) {
+        resolve();
         if (webui == null || webui.isBlank()) {
             return null;
         }
@@ -197,6 +217,7 @@ public class ConfluenceClient implements ConfluenceGateway {
 
     /** Lists pages in a space, with explicit pagination. */
     public String listPages(String spaceKey, int start, int limit) throws IOException, InterruptedException {
+        resolve();
         if (spaceKey == null || !spaceKey.matches("[A-Za-z0-9_-]{1,255}")) {
             throw new IllegalArgumentException("space_key must contain 1-255 letters, digits, underscores or hyphens");
         }
@@ -219,6 +240,7 @@ public class ConfluenceClient implements ConfluenceGateway {
     /** Lists direct child pages of the configured template catalog root. */
     public String listTemplates(String catalogRootPageId, int start, int limit)
             throws IOException, InterruptedException {
+        resolve();
         return listChildPages(catalogRootPageId, start, limit);
     }
 
@@ -231,6 +253,7 @@ public class ConfluenceClient implements ConfluenceGateway {
      */
     public String listChildPages(String parentPageId, int start, int limit)
             throws IOException, InterruptedException {
+        resolve();
         validatePageId(parentPageId);
 
         if (start < 0) {
@@ -257,6 +280,7 @@ public class ConfluenceClient implements ConfluenceGateway {
      */
     public String listAttachments(String pageId, int start, int limit)
             throws IOException, InterruptedException {
+        resolve();
         validatePageId(pageId);
 
         if (start < 0) {
@@ -277,11 +301,13 @@ public class ConfluenceClient implements ConfluenceGateway {
 
     /** Searches in the configured documentation space by default. Use '*' for a global search. */
     public String searchPages(String query) throws IOException, InterruptedException {
+        resolve();
         return searchPages(query, null);
     }
 
     /** Searches in an explicit space, the configured default (null), or globally ('*'). */
     public String searchPages(String query, String spaceKey) throws IOException, InterruptedException {
+        resolve();
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("Search query must not be empty");
         }
@@ -315,6 +341,7 @@ public class ConfluenceClient implements ConfluenceGateway {
      */
     @Override
     public String searchPagesByIds(List<String> pageIds) throws IOException, InterruptedException {
+        resolve();
         if (pageIds == null || pageIds.isEmpty()) {
             throw new IllegalArgumentException("pageIds must not be empty");
         }
@@ -337,6 +364,7 @@ public class ConfluenceClient implements ConfluenceGateway {
      */
     @Override
     public String searchPagesByTitles(List<String> titles, List<String> spaceKeys) throws IOException, InterruptedException {
+        resolve();
         if (titles == null || titles.isEmpty()) {
             throw new IllegalArgumentException("titles must not be empty");
         }
