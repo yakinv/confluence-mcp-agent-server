@@ -1,0 +1,113 @@
+# Privacy Policy
+
+This policy describes how the **confluence-mcp-agent-server** project handles data. It is written to reflect the behavior of the code as shipped, not aspirational guarantees. Where a capability is not implemented, this policy does not claim it.
+
+## 1. Overview
+
+`confluence-mcp-agent-server` is a local Model Context Protocol (MCP) server written in Java. It exposes a set of tools that let an MCP client (for example an AI assistant such as Claude or ChatGPT) read from and write to a **user's own** Confluence Data Center / Server instance.
+
+This policy covers:
+
+- the data the server receives from the MCP client;
+- the data the server sends to Confluence;
+- what the server stores locally, if anything;
+- what the server logs, and where;
+- the absence of telemetry and third-party data transmission.
+
+This policy does **not** cover:
+
+- how the MCP client itself (Claude, ChatGPT, or any other AI provider) processes, stores, or transmits data. That is governed by the privacy policy of the respective provider, not by this project.
+- the behavior of the user's Confluence instance, which is governed by the user's own Confluence configuration, licensing, and organizational policies.
+
+## 2. Architecture and transport
+
+- The server runs as a **local process** on the machine of the person who starts it.
+- The server communicates with its MCP host through **STDIO** (standard input and standard output) using the MCP JSON-RPC protocol. It does not open a network port or expose an HTTP endpoint.
+- The only outbound network connection the server makes is to the Confluence instance configured by the user (see Section 4).
+
+## 3. Data processed
+
+When a tool is invoked, the server receives the tool arguments supplied by the MCP client. Depending on the tool, these may include:
+
+- numeric Confluence page IDs and parent page IDs;
+- space keys;
+- search query text;
+- page titles;
+- page content in Confluence Storage Format (XHTML);
+- relative file paths (for template import/export);
+- a mode (`create` / `update`), a version number, and a `dry_run` flag;
+- for the confirmation flow, the client's `confirm` / `decline` answer to an Elicitation request.
+
+The server processes these values only to perform the requested Confluence operation. It does not collect, profile, or aggregate them for any other purpose.
+
+Depending on the requested operation, the server may return Confluence page content, page metadata, search results, version information, or operation status to the MCP client.
+
+## 4. Confluence access
+
+- The server authenticates to Confluence using the **user's** Personal Access Token (PAT), supplied via the `CONFLUENCE_TOKEN` environment variable.
+- The token is read from the environment at first use, held **in memory** for the lifetime of the process, and sent as an `Authorization: Bearer …` header on each Confluence REST request.
+- The token is **not** written to disk, **not** logged, and **not** transmitted anywhere other than the configured Confluence instance.
+- Read-only tools (`get_page`, `list_pages`, `search_pages`, `list_page_versions`, `get_page_version`, `get_page_template`, `list_templates`, `get_page_tree`, `get_pages`, `get_outgoing_links`, and `export_template`) issue read-only Confluence REST calls; `export_template` additionally writes a local file (see Section 5).
+- Write tools (`create_page`, `create_page_from_template`, `update_page`, `import_template`) create or update Confluence pages. `update_page` and `import_template` (in `update` mode) require an explicit user confirmation through the MCP Elicitation mechanism before the write is performed.
+- The server does not expose a tool that permanently deletes or purges Confluence content.
+
+## 5. Local storage
+
+The server writes to local disk **only** in one place:
+
+- `export_template` writes a JSON file containing the template's `format`, `version`, `title`, and `body.storage` into the directory specified by `CONFLUENCE_TEMPLATE_FILES_DIR`. The write is performed to a temporary file and then moved into place atomically.
+
+There is no other local persistence: no database, no cache, no session store, and no temporary files outside the template export path. The token and all in-memory state are discarded when the process exits.
+
+The location, contents, and lifetime of exported template files are under the control of the person who runs the server.
+
+## 6. Logging and telemetry
+
+**Logging.** The server uses SLF4J with the `slf4j-simple` backend, configured to write to **stderr** (`System.err`). This is required because stdout is reserved for the MCP JSON-RPC transport. Logged information includes:
+
+- a startup message listing the registered tools and the Elicitation timeout/concurrency settings;
+- for each tool call: the tool name, its duration, and whether it succeeded or failed;
+- for each Confluence HTTP request: the HTTP method, the request URI, the response status code, and the duration;
+- a warning listing the **names** of any required environment variables that are missing at startup.
+
+Because the request URI is logged, values that appear in the query string — such as search query text, space keys, page IDs, and page titles — may appear in stderr logs. The **token is not logged**, and Confluence **response bodies are not logged**.
+
+The server does not write log files to disk. Where stderr output is retained (for example, captured by the host process or a terminal) is determined by the environment in which the server is run, not by the server itself.
+
+**Telemetry.** The server contains **no telemetry, analytics, usage tracking, crash reporting, or any other mechanism** that transmits data to a third party. There are no external services contacted other than the user's Confluence instance.
+
+## 7. Third-party services
+
+- **Confluence** — the only external system the server communicates with, and only the instance the user configures. The user is responsible for the data stored in that instance and for the access rights granted to the PAT.
+- **The MCP client / AI provider** (Claude, ChatGPT, or another) — the client may send tool arguments to, and receive results from, its own backend. How that data is handled is governed by the provider's own privacy policy, not by this project. The project does not control what data the MCP client sends to its own backend or how the AI provider processes that data.
+
+No other third-party service is contacted by the server.
+
+## 8. Data retention and deletion
+
+- **Confluence data** (pages, versions, spaces) is retained in the user's Confluence instance according to that instance's own retention, versioning, and deletion settings. Deleting such data is the responsibility of the user and is performed through Confluence, not by this server.
+- **Local template files** remain on the local disk of the person who runs the server until that person deletes them. The server does not delete them automatically.
+- **stderr logs** persist only as long as the surrounding environment retains them.
+- **The server does not transmit the data it processes to the project author or to any project-operated service.** The server runs entirely on the user's machine and talks only to the user's Confluence.
+
+## 9. Security
+
+The following protections are present in the implementation:
+
+- The Confluence base URL is validated to be an absolute HTTP(S) URL without embedded credentials, query, or fragment.
+- The PAT is transmitted only as a `Bearer` header to the configured Confluence instance and is never logged or persisted.
+- Input validation is applied to tool arguments (for example, page IDs must be numeric; space keys must match a restricted character set).
+- Template file paths are confined to `CONFLUENCE_TEMPLATE_FILES_DIR`; absolute paths, path traversal, and symbolic links are rejected.
+- Write operations requiring confirmation (`update_page` and `import_template` in `update` mode) require explicit user confirmation via MCP Elicitation before execution.
+- No secrets are committed to the repository; the token is supplied at runtime via the environment.
+
+This project does not implement, and this policy does not promise, encryption at rest, data anonymization, or automatic deletion, because none of these are part of the implementation.
+
+## 10. Changes and contact
+
+- This policy is updated when the behavior of the code changes in a way that affects data handling. The source of truth is the code in the repository.
+- To report a privacy concern or ask a question about this project, open an issue on the project's repository: <https://github.com/yakinv/confluence-mcp-agent-server>.
+
+---
+
+*This policy describes the behavior of the open-source project. It is not a substitute for the privacy policies of the AI providers, Confluence, or the user's organization.*
