@@ -1,9 +1,9 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceClient;
 import org.example.ConfluenceApiException;
 import org.example.model.CreatePageResult;
@@ -13,12 +13,12 @@ import java.io.IOException;
 /** Business rules for page operations, kept separate from MCP transport handlers. */
 public final class PageService {
     private final ConfluenceClient client;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     public PageService(ConfluenceClient client) {
-        this(client, new ObjectMapper());
+        this(client, JsonMapper.builder().build());
     }
 
-    PageService(ConfluenceClient client, ObjectMapper mapper) {
+    PageService(ConfluenceClient client, JsonMapper mapper) {
         this.client = client;
         this.mapper = mapper;
     }

@@ -1,8 +1,8 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceGateway;
 import org.example.confirmation.ConfirmationField;
 import org.example.confirmation.ConfirmationRequest;
@@ -22,23 +22,23 @@ public final class TemplateFileService {
     public static final int FORMAT_VERSION = 1;
 
     private final ConfluenceGateway gateway;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final Supplier<String> templatesRootPageIdSupplier;
     private final Supplier<String> filesDirectorySupplier;
     private volatile String templatesRootPageId;
     private volatile Path filesRoot;
 
     public TemplateFileService(ConfluenceGateway gateway, String templatesRootPageId, String filesDirectory) {
-        this(gateway, () -> templatesRootPageId, () -> filesDirectory, new ObjectMapper());
+        this(gateway, () -> templatesRootPageId, () -> filesDirectory, JsonMapper.builder().build());
     }
 
     public TemplateFileService(ConfluenceGateway gateway, Supplier<String> templatesRootPageId,
                                Supplier<String> filesDirectory) {
-        this(gateway, templatesRootPageId, filesDirectory, new ObjectMapper());
+        this(gateway, templatesRootPageId, filesDirectory, JsonMapper.builder().build());
     }
 
     TemplateFileService(ConfluenceGateway gateway, Supplier<String> templatesRootPageId,
-                        Supplier<String> filesDirectory, ObjectMapper mapper) {
+                        Supplier<String> filesDirectory, JsonMapper mapper) {
         this.gateway = gateway;
         this.templatesRootPageIdSupplier = templatesRootPageId;
         this.filesDirectorySupplier = filesDirectory;

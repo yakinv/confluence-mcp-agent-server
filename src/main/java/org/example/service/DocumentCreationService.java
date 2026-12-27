@@ -1,8 +1,8 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceApiException;
 import org.example.ConfluenceGateway;
 import org.example.model.CreateDocumentResult;
@@ -12,18 +12,18 @@ import java.io.IOException;
 /** Creates ordinary Confluence pages from validated catalog templates. */
 public final class DocumentCreationService {
     private final ConfluenceGateway client;
-    private final ObjectMapper mapper;
+    private final JsonMapper mapper;
     private final String templatesRootPageId;
 
     public DocumentCreationService(ConfluenceGateway client) {
-        this(client, System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), new ObjectMapper());
+        this(client, System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), JsonMapper.builder().build());
     }
 
     public DocumentCreationService(ConfluenceGateway client, String templatesRootPageId) {
-        this(client, templatesRootPageId, new ObjectMapper());
+        this(client, templatesRootPageId, JsonMapper.builder().build());
     }
 
-    DocumentCreationService(ConfluenceGateway client, String templatesRootPageId, ObjectMapper mapper) {
+    DocumentCreationService(ConfluenceGateway client, String templatesRootPageId, JsonMapper mapper) {
         this.client = client;
         this.mapper = mapper;
         this.templatesRootPageId = templatesRootPageId == null || templatesRootPageId.isBlank()
@@ -334,7 +334,7 @@ public final class DocumentCreationService {
     }
 
     private static ObjectNode details(Object... pairs) {
-        ObjectMapper mapper = new ObjectMapper();
+        JsonMapper mapper = JsonMapper.builder().build();
         ObjectNode node = mapper.createObjectNode();
         for (int i = 0; i + 1 < pairs.length; i += 2) {
             String key = (String) pairs[i];

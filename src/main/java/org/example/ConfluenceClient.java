@@ -1,8 +1,7 @@
 package org.example;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import org.example.config.ConfluenceConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,7 +22,7 @@ import java.util.stream.Collectors;
 public class ConfluenceClient implements ConfluenceGateway {
 
     private static final Logger log = LoggerFactory.getLogger(ConfluenceClient.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     private final Supplier<ConfluenceConfig> configSupplier;
     private volatile ConfluenceConfig config;

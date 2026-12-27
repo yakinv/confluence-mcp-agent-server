@@ -1,7 +1,7 @@
 package org.example;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
@@ -68,7 +68,7 @@ class ToolsListProtocolIntegrationTest {
     void productionMapperSerializesAllFourHintsAsBooleans() throws Exception {
         TestConfluenceClient client = new TestConfluenceClient();
         McpJsonMapper productionMapper = McpJsonDefaults.getMapper();
-        ObjectMapper reader = new ObjectMapper();
+        JsonMapper reader = JsonMapper.builder().build();
 
         List<McpServerFeatures.SyncToolSpecification> tools = List.of(
                 ConfluenceMcpServer.createSearchPagesTool(client),

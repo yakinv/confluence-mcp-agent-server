@@ -1,6 +1,6 @@
 package org.example;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
@@ -77,7 +77,7 @@ class ToolAnnotationsTest {
         McpSchema.Tool tool =
                 ConfluenceMcpServer.createSearchPagesTool(new TestConfluenceClient()).tool();
 
-        String json = new ObjectMapper().writeValueAsString(tool);
+        String json = JsonMapper.builder().build().writeValueAsString(tool);
 
         assertTrue(json.contains("\"readOnlyHint\":true"), json);
         assertTrue(json.contains("\"destructiveHint\":false"), json);

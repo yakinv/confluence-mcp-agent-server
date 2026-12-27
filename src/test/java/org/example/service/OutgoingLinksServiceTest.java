@@ -1,9 +1,9 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceGateway;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +17,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OutgoingLinksServiceTest {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     @Test
     void resolvesIdAndTitleLinksInDocumentOrder() throws Exception {
@@ -275,12 +275,7 @@ class OutgoingLinksServiceTest {
         @Override
         public String getPage(String id) {
             if (sourceBodies.containsKey(id)) {
-                String encoded;
-                try {
-                    encoded = MAPPER.writeValueAsString(sourceBodies.get(id));
-                } catch (IOException e) {
-                    throw new IllegalStateException(e);
-                }
+                String encoded = MAPPER.writeValueAsString(sourceBodies.get(id));
                 return "{\"id\":\"" + id + "\",\"title\":\"Source\",\"space\":{\"key\":\"SPC\"},"
                         + "\"body\":{\"storage\":{\"value\":" + encoded + "}}}";
             }

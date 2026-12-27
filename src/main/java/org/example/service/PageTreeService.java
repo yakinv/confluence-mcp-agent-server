@@ -1,9 +1,9 @@
 package org.example.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceGateway;
 
 import java.io.IOException;
@@ -14,7 +14,7 @@ import java.util.Set;
 public final class PageTreeService {
     private static final int PAGE_SIZE = 100;
     private final ConfluenceGateway client;
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = JsonMapper.builder().build();
 
     public PageTreeService(ConfluenceGateway client) { this.client = client; }
 

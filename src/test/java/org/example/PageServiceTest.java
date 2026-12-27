@@ -45,9 +45,9 @@ class PageServiceTest {
                 lastBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 String responseSpaceKey;
                 try {
-                    responseSpaceKey = new com.fasterxml.jackson.databind.ObjectMapper()
+                    responseSpaceKey = tools.jackson.databind.json.JsonMapper.builder().build()
                             .readTree(lastBody.get()).path("space").path("key").asText();
-                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                } catch (Exception e) {
                     throw new IOException("Invalid create-page request fixture", e);
                 }
                 String responseJson = """

@@ -1,8 +1,8 @@
 package org.example;
 
 import io.modelcontextprotocol.json.McpJsonDefaults;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 import org.example.config.ElicitationConfig;
 import org.example.confirmation.ElicitationConfirmationProvider;
 import org.example.confirmation.ExchangeElicitationTransport;
@@ -545,7 +545,7 @@ public class ConfluenceMcpServer {
 
     static McpServerFeatures.SyncToolSpecification createCreatePageTool(
             PageService pageService) {
-        ObjectMapper mapper = new ObjectMapper();
+        JsonMapper mapper = JsonMapper.builder().build();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -590,7 +590,7 @@ public class ConfluenceMcpServer {
 
     static McpServerFeatures.SyncToolSpecification createCreatePageFromTemplateTool(
             DocumentCreationService documentCreationService) {
-        ObjectMapper mapper = new ObjectMapper();
+        JsonMapper mapper = JsonMapper.builder().build();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -639,7 +639,7 @@ public class ConfluenceMcpServer {
     }
 
     static McpServerFeatures.SyncToolSpecification createUpdatePageTool(PageService pageService) {
-        ObjectMapper mapper = new ObjectMapper();
+        JsonMapper mapper = JsonMapper.builder().build();
         Map<String, Object> schema = Map.of(
                 "type", "object",
                 "properties", Map.of(
@@ -859,8 +859,8 @@ private static McpSchema.CallToolResult failure(Exception e) {
                         }).distinct().toList();
                         List<String> pages = new java.util.ArrayList<>();
                         for (String id : pageIds) pages.add(client.getPage(id));
-                        return success(new ObjectMapper().writeValueAsString(pages.stream()
-                                .map(value -> { try { return new ObjectMapper().readTree(value); }
+                        return success(JsonMapper.builder().build().writeValueAsString(pages.stream()
+                                .map(value -> { try { return JsonMapper.builder().build().readTree(value); }
                                     catch (Exception e) { throw new IllegalStateException("Invalid Confluence page JSON", e); } }).toList()));
                     } catch (Exception e) { return failure(e); }
                 }).build();
