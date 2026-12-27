@@ -11,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -335,9 +336,9 @@ class ConfluenceClientTest {
     @Test
     void absoluteConfluenceUrlHandlesAbsoluteUrlWithPageId() {
         ConfluenceClient client = client();
-        String result = client.absoluteConfluenceUrl("http://localhost:8090/pages/viewpage.action?pageId=2326575");
+        String result = client.absoluteConfluenceUrl(baseUrl + "/pages/viewpage.action?pageId=2326575");
         assertNotNull(result);
-        assertEquals("http://localhost:8090/pages/viewpage.action?pageId=2326575", result);
+        assertEquals(baseUrl + "/pages/viewpage.action?pageId=2326575", result);
     }
 
     @Test
@@ -390,17 +391,35 @@ class ConfluenceClientTest {
         ConfluenceClient client = client();
         // Test with absolute URL that has duplicate pageId parameters - should be rejected as invalid
         assertThrows(IllegalArgumentException.class, () -> 
-            client.absoluteConfluenceUrl("http://localhost:8090/pages/viewpage.action?pageId=2326575&pageId=2326575"));
+            client.absoluteConfluenceUrl(baseUrl + "/pages/viewpage.action?pageId=2326575&pageId=2326575"));
     }
 
     @Test
     void absoluteConfluenceUrlHandlesFragmentWithoutDuplicatePageIds() {
         ConfluenceClient client = client();
         // Test with URL that has pageId in fragment - should NOT be rejected 
-        String result = client.absoluteConfluenceUrl("http://localhost:8090/pages/viewpage.action?pageId=123#section&pageId=456");
+        String result = client.absoluteConfluenceUrl(baseUrl + "/pages/viewpage.action?pageId=123#section&pageId=456");
         assertNotNull(result);
         assertTrue(result.contains("?pageId=123"), "Should preserve pageId in query");
         assertTrue(result.contains("#section&pageId=456"), "Should preserve fragment with pageId");
+    }
+
+    @Test
+    void absoluteConfluenceUrlRejectsDifferentOrigin() {
+        assertThrows(IllegalArgumentException.class, () ->
+                client().absoluteConfluenceUrl("https://evil.example/pages/viewpage.action?pageId=123"));
+    }
+
+    @Test
+    void titleSearchPairsTitlesAndSpacesByIndex() throws Exception {
+        responseStatus.set(200);
+        responseBody.set("{\"results\":[]}");
+
+        client().searchPagesByTitles(List.of("A", "B"), List.of("DOCS", "HR"));
+
+        String cql = java.net.URLDecoder.decode(
+                lastPath.get().split("cql=")[1].split("&")[0], StandardCharsets.UTF_8);
+        assertEquals("((title = \"A\" AND space = \"DOCS\") OR (title = \"B\" AND space = \"HR\")) AND type = page", cql);
     }
 
     @Test

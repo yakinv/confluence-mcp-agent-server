@@ -276,17 +276,21 @@ public final class OutgoingLinksService {
 
     /** Resolves all title-based references in a single CQL query, keyed by (title, space). */
     private Map<String, List<JsonNode>> resolveByTitles(List<LinkEntry> entries) throws IOException, InterruptedException {
-        Set<String> titles = new LinkedHashSet<>();
-        Set<String> spaces = new LinkedHashSet<>();
+        Set<String> pairs = new LinkedHashSet<>();
+        List<String> titles = new ArrayList<>();
+        List<String> spaces = new ArrayList<>();
         for (LinkEntry entry : entries) {
             if (entry.ref.title() != null) {
-                titles.add(entry.ref.title());
                 if (entry.ref.spaceKey() != null && !entry.ref.spaceKey().isBlank()) {
-                    spaces.add(entry.ref.spaceKey());
+                    String pair = entry.ref.title() + "\u0000" + entry.ref.spaceKey();
+                    if (pairs.add(pair)) {
+                        titles.add(entry.ref.title());
+                        spaces.add(entry.ref.spaceKey());
+                    }
                 }
             }
         }
-        if (titles.isEmpty() || spaces.isEmpty()) {
+        if (titles.isEmpty()) {
             return Map.of();
         }
         JsonNode search = MAPPER.readTree(client.searchPagesByTitles(new ArrayList<>(titles), new ArrayList<>(spaces)));

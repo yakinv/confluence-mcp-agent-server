@@ -300,13 +300,11 @@ class OutgoingLinksServiceTest {
         public String searchPagesByTitles(List<String> titles, List<String> spaces) {
             titleBatchCalls++;
             ArrayNode results = MAPPER.createArrayNode();
-            for (String t : titles) {
-                for (String s : spaces) {
-                    List<ObjectNode> pages = pagesByTitleSpace.get(t + "|" + s);
-                    if (pages != null) {
-                        for (ObjectNode p : pages) {
-                            results.add(p);
-                        }
+            for (int i = 0; i < titles.size(); i++) {
+                List<ObjectNode> pages = pagesByTitleSpace.get(titles.get(i) + "|" + spaces.get(i));
+                if (pages != null) {
+                    for (ObjectNode p : pages) {
+                        results.add(p);
                     }
                 }
             }

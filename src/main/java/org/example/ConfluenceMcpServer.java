@@ -24,6 +24,10 @@ import java.util.function.Supplier;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Callable;
 
 import org.example.service.TemplateService;
 import org.example.service.TemplateFileService;
@@ -33,6 +37,11 @@ import org.slf4j.LoggerFactory;
 public class ConfluenceMcpServer {
 
     private static final Logger log = LoggerFactory.getLogger(ConfluenceMcpServer.class);
+    private static final ExecutorService PAGE_READ_EXECUTOR = Executors.newFixedThreadPool(8, runnable -> {
+        Thread thread = new Thread(runnable, "confluence-page-reader");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     public static void main(String[] args) throws Exception {
         // Конфигурация разрешается лениво при первом вызове инструмента,
@@ -105,6 +114,7 @@ public class ConfluenceMcpServer {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
                 server.close();
+                PAGE_READ_EXECUTOR.shutdown();
             } catch (Exception e) {
                 log.warn("Error closing MCP server: {}", e.getMessage());
             }
@@ -857,8 +867,10 @@ private static McpSchema.CallToolResult failure(Exception e) {
                                 throw new IllegalArgumentException("Every page_ids item must be a numeric string");
                             return id;
                         }).distinct().toList();
-                        List<String> pages = new java.util.ArrayList<>();
-                        for (String id : pageIds) pages.add(client.getPage(id));
+                        List<Future<String>> futures = PAGE_READ_EXECUTOR.invokeAll(
+                                pageIds.stream().<Callable<String>>map(id -> () -> client.getPage(id)).toList());
+                        List<String> pages = new java.util.ArrayList<>(futures.size());
+                        for (Future<String> future : futures) pages.add(future.get());
                         return success(JsonMapper.builder().build().writeValueAsString(pages.stream()
                                 .map(value -> { try { return JsonMapper.builder().build().readTree(value); }
                                     catch (Exception e) { throw new IllegalStateException("Invalid Confluence page JSON", e); } }).toList()));

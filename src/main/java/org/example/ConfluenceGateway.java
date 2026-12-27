@@ -62,12 +62,10 @@ public interface ConfluenceGateway {
     }
 
     /**
-     * Resolves a batch of (title, space) references to pages in a single CQL query
-     * ({@code title in (...) AND space in (...) AND type = page}).
-     *
-     * <p>Used to resolve title-based internal links without one request per target.
-     * Callers must match results back to their exact (title, space) pair and treat
-     * more than one match for a pair as ambiguous.
+     * Resolves a batch of exact (title, space) references to pages in one CQL query.
+     * The two lists are parallel: item {@code i} in {@code titles} is paired with
+     * item {@code i} in {@code spaceKeys}. Implementations must not turn them into
+     * a Cartesian product.
      */
     default String searchPagesByTitles(List<String> titles, List<String> spaceKeys)
             throws IOException, InterruptedException {

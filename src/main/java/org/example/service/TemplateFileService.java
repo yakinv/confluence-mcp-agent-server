@@ -53,6 +53,9 @@ public final class TemplateFileService {
     private synchronized void ensureInitialized() throws IOException {
         if (filesRoot == null) {
             String rootPageId = templatesRootPageIdSupplier.get();
+            if (rootPageId == null || rootPageId.isBlank()) {
+                throw new IllegalStateException("Environment variable is not set: CONFLUENCE_TEMPLATES_ROOT_ID");
+            }
             if (rootPageId == null || !rootPageId.matches("\\d+")) {
                 throw new IllegalArgumentException("CONFLUENCE_TEMPLATES_ROOT_ID must contain digits only");
             }

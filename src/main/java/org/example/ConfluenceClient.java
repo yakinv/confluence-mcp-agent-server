@@ -139,6 +139,10 @@ public class ConfluenceClient implements ConfluenceGateway {
         }
         
         if (link.isAbsolute()) {
+            URI base = URI.create(config.baseUrl());
+            if (!sameOrigin(base, link)) {
+                throw new IllegalArgumentException("Invalid Confluence page link: URL origin differs from CONFLUENCE_BASE_URL");
+            }
             return link.toString();
         }
         URI base = URI.create(config.baseUrl());
@@ -172,6 +176,17 @@ public class ConfluenceClient implements ConfluenceGateway {
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("Invalid Confluence page link", e);
         }
+    }
+
+    private static boolean sameOrigin(URI left, URI right) {
+        return left.getScheme().equalsIgnoreCase(right.getScheme())
+                && left.getHost().equalsIgnoreCase(right.getHost())
+                && effectivePort(left) == effectivePort(right);
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() >= 0) return uri.getPort();
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     /**
@@ -367,22 +382,21 @@ public class ConfluenceClient implements ConfluenceGateway {
         if (titles == null || titles.isEmpty()) {
             throw new IllegalArgumentException("titles must not be empty");
         }
-        if (spaceKeys == null || spaceKeys.isEmpty()) {
-            throw new IllegalArgumentException("spaceKeys must not be empty");
+        if (spaceKeys == null || spaceKeys.size() != titles.size()) {
+            throw new IllegalArgumentException("titles and spaceKeys must contain the same number of items");
         }
-        String titleList = titles.stream()
-                .map(title -> { if (title == null || title.isBlank()) throw new IllegalArgumentException("title must not be blank");
-                    return "\"" + escapeCql(title) + "\""; })
-                .collect(Collectors.joining(", "));
-        String spaceList = spaceKeys.stream()
-                .map(space -> {
+        String predicates = java.util.stream.IntStream.range(0, titles.size())
+                .mapToObj(index -> {
+                    String title = titles.get(index);
+                    String space = spaceKeys.get(index);
+                    if (title == null || title.isBlank()) throw new IllegalArgumentException("title must not be blank");
                     if (space == null || !space.matches("[A-Za-z0-9_-]{1,255}")) {
                         throw new IllegalArgumentException("spaceKey must contain 1-255 letters, digits, underscores or hyphens");
                     }
-                    return "\"" + space + "\"";
+                    return "(title = \"" + escapeCql(title) + "\" AND space = \"" + space + "\")";
                 })
-                .collect(Collectors.joining(", "));
-        return searchByCql("title in (" + titleList + ") AND space in (" + spaceList + ") AND type = page");
+                .collect(Collectors.joining(" OR "));
+        return searchByCql("(" + predicates + ") AND type = page");
     }
 
     /** Runs a CQL search with the shared expand set and a result cap of 200. */
