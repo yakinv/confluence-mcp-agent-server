@@ -147,7 +147,8 @@ public class ConfluenceMcpServer {
                         return result;
                     } catch (Exception e) {
                         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
-                        log.warn("Tool call failed: {} ({} ms): {}", toolName, elapsedMs, e.toString());
+                        log.warn("Tool call failed: {} ({} ms): {}", toolName, elapsedMs,
+                                e.getClass().getSimpleName());
                         throw e;
                     }
                 })
@@ -765,10 +766,19 @@ private static McpSchema.CallToolResult success(String text) {
     }
 
 private static McpSchema.CallToolResult failure(Exception e) {
-        String message = e.getMessage();
-
-        if (message == null || message.isBlank()) {
-            message = e.getClass().getSimpleName();
+        String message;
+        if (e instanceof ConfluenceApiException) {
+            message = ((ConfluenceApiException) e).safeMessage();
+        } else if (e instanceof TemplateFileService.TemplateVersionConflictException) {
+            message = e.getMessage();
+        } else if (e instanceof IllegalArgumentException
+                && !(e instanceof java.nio.file.InvalidPathException)) {
+            // Validation errors are generated from fixed messages and argument names.
+            message = e.getMessage();
+        } else {
+            // I/O and parser messages may quote request values or remote content.
+            message = "Request failed (" + e.getClass().getSimpleName()
+                    + "). Check the tool arguments and server logs.";
         }
 
         return McpSchema.CallToolResult.builder()
@@ -791,7 +801,7 @@ private static McpSchema.CallToolResult failure(Exception e) {
                 "required", List.of("root_page_id"));
         return McpServerFeatures.SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("get_page_tree", schema)
-                        .description("Рекурсивно возвращает дерево дочерних страниц от root_page_id. Содержимое страниц не загружается; возвращаются ID, заголовок, родитель, версия и URL. max_depth=0 возвращает только корень.")
+                        .description("Рекурсивно возвращает дерево дочерних страниц от root_page_id. Содержимое страниц не загружается; возвращаются ID, заголовок, родитель, версия и URL. max_depth=0 возвращает только корень. Обход ограничен 1000 узлами и 1000 REST-запросами; truncated=true означает, что результат усечён.")
                         .annotations(McpSchema.ToolAnnotations.builder()
                             .title("Get page tree")
                             .readOnlyHint(true)

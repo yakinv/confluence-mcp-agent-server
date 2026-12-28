@@ -67,10 +67,10 @@ The location, contents, and lifetime of exported template files are under the co
 
 - a startup message listing the registered tools and the Elicitation timeout/concurrency settings;
 - for each tool call: the tool name, its duration, and whether it succeeded or failed;
-- for each Confluence HTTP request: the HTTP method, the request URI, the response status code, and the duration;
+- for each Confluence HTTP request: the HTTP method, the request path without the query string, the response status code or transport error category, and the duration;
 - a warning listing the **names** of any required environment variables that are missing at startup.
 
-Because the request URI is logged, values that appear in the query string — such as search query text, space keys, page IDs, and page titles — may appear in stderr logs. The **token is not logged**, and Confluence **response bodies are not logged**.
+The query string, request and response bodies, Authorization header, and token are not logged. HTTP error diagnostics expose only the status and a broad error category; transport diagnostics expose only the exception class.
 
 The server does not write log files to disk. Where stderr output is retained (for example, captured by the host process or a terminal) is determined by the environment in which the server is run, not by the server itself.
 

@@ -440,20 +440,36 @@ public class ConfluenceClient implements ConfluenceGateway {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw e;
+        } catch (IOException e) {
+            long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
+            log.warn("Confluence API request failed: {} {} -> transport failure ({}, {} ms)",
+                    method, safeRequestPath(uri), e.getClass().getSimpleName(), elapsedMs);
+            throw e;
         }
 
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
         int status = response.statusCode();
         if (status < 200 || status >= 300) {
-            log.warn("Confluence API request failed: {} {} -> {} ({} ms)",
-                    method, uri, status, elapsedMs);
-            // Do not return the raw response body to the model: it may contain
-            // internal diagnostics or sensitive content.
-            throw new ConfluenceApiException(status, response.body());
+            log.warn("Confluence API request failed: {} {} -> HTTP {} ({}, {} ms)",
+                    method, safeRequestPath(uri), status, httpErrorCategory(status), elapsedMs);
+            // Discard the response body: it may contain internal diagnostics or sensitive content.
+            throw new ConfluenceApiException(status);
         }
-        log.info("Confluence API request ok: {} {} -> {} ({} ms)",
-                method, uri, status, elapsedMs);
+        log.info("Confluence API request ok: {} {} -> HTTP {} ({} ms)",
+                method, safeRequestPath(uri), status, elapsedMs);
         return response.body();
+    }
+
+    static String safeRequestPath(URI uri) {
+        String path = uri == null ? null : uri.getRawPath();
+        return path == null || path.isBlank() ? "/" : path;
+    }
+
+    private static String httpErrorCategory(int status) {
+        if (status == 429) return "rate limited";
+        if (status >= 500) return "server error";
+        if (status >= 400) return "client error";
+        return "unexpected response";
     }
 
     private static void validatePageId(String pageId) {

@@ -6,7 +6,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -64,6 +66,46 @@ class ConfluenceClientTest {
         ConfluenceClient client = client();
         assertThrows(IllegalArgumentException.class, () -> client.getPage("abc"));
         assertThrows(IllegalArgumentException.class, () -> client.getPage("12/3"));
+    }
+
+    @Test
+    void requestLogPathExcludesSearchTextAndSecretsFromQuery() {
+        String path = ConfluenceClient.safeRequestPath(java.net.URI.create(
+                "https://confluence.example/rest/api/content/search?cql=confidential-title&token=secret-value"));
+
+        assertEquals("/rest/api/content/search", path);
+        assertFalse(path.contains("confidential-title"));
+        assertFalse(path.contains("secret-value"));
+    }
+
+    @Test
+    void actualHttpLogsExcludeQueriesBodiesHeadersAndSecrets() throws Exception {
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream logBytes = new ByteArrayOutputStream();
+        try (PrintStream capturedErr = new PrintStream(logBytes, true, StandardCharsets.UTF_8)) {
+            System.setErr(capturedErr);
+            responseStatus.set(200);
+            responseBody.set("response-private-content");
+            client().searchPages("private search phrase", "DOC");
+            client().createPage("{\"title\":\"private page title\",\"body\":\"private request body\"}");
+            responseStatus.set(500);
+            responseBody.set("server-response-secret Bearer token-from-response");
+            assertThrows(ConfluenceApiException.class, () -> client().searchPages("error search phrase", "DOC"));
+        } finally {
+            System.setErr(originalErr);
+        }
+
+        String logs = logBytes.toString(StandardCharsets.UTF_8);
+        assertTrue(logs.contains("GET /rest/api/content/search"));
+        assertTrue(logs.contains("POST /rest/api/content"));
+        assertTrue(logs.contains("HTTP 200"));
+        assertTrue(logs.contains("HTTP 500 (server error"));
+        assertTrue(logs.matches("(?s).*\\(\\d+ ms\\).*"), "request duration should remain in logs");
+        for (String secret : List.of("private search phrase", "error search phrase", "cql=", "private page title",
+                "private request body", "response-private-content", "server-response-secret",
+                "token-from-response", "test-token", "Authorization")) {
+            assertFalse(logs.contains(secret), "log contained sensitive value: " + secret);
+        }
     }
 
     @Test

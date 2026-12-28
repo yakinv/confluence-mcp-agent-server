@@ -4,6 +4,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceGateway;
+import org.example.ConfluenceApiException;
 import org.example.confirmation.ConfirmationField;
 import org.example.confirmation.ConfirmationRequest;
 import org.example.confirmation.ConfirmationResult;
@@ -20,6 +21,13 @@ import java.util.function.Supplier;
 public final class TemplateFileService {
     public static final String FORMAT = "confluence-template";
     public static final int FORMAT_VERSION = 1;
+    private static final String VERSION_CONFLICT_MESSAGE =
+            "The template changed before the update could be saved. Re-read the template and confirm the operation again.";
+
+    /** Safe, user-facing concurrency error with no remote response details. */
+    public static final class TemplateVersionConflictException extends IOException {
+        public TemplateVersionConflictException() { super(VERSION_CONFLICT_MESSAGE); }
+    }
 
     private final ConfluenceGateway gateway;
     private final JsonMapper mapper;
@@ -149,6 +157,11 @@ public final class TemplateFileService {
         }
         int currentVersion = versionNode.intValue();
         if (currentVersion < 1) throw new IOException("Confluence page has no valid current version");
+        if (currentVersion == Integer.MAX_VALUE) throw new IOException("Confluence page version is at the maximum supported integer value");
+        int nextVersion = currentVersion + 1;
+        ObjectNode payload = pagePayload(title, storage, spaceKey, null);
+        payload.remove("space");
+        payload.putObject("version").put("number", nextVersion);
         ConfirmationRequest request = new ConfirmationRequest(
                 "replace_template_from_file", pageId, requiredText(current, "title"), spaceKey,
                 "Replace the existing Confluence template with the contents of the local JSON file.",
@@ -166,18 +179,38 @@ public final class TemplateFileService {
                     .put("outcome", decision.outcome().name())
                     .put("message", "Template was not changed."));
         }
-        ObjectNode payload = pagePayload(title, storage, spaceKey, null);
-        payload.remove("space");
-        payload.putObject("version").put("number", currentVersion + 1);
-        gateway.updatePage(pageId, mapper.writeValueAsString(payload));
+        JsonNode latest = readPage(pageId);
+        requireWithinTemplateTree(latest);
+        int latestVersion = requiredVersion(latest);
+        if (latestVersion != currentVersion) {
+            throw new TemplateVersionConflictException();
+        }
+        try {
+            // Confluence requires the submitted version to equal its current version + 1.
+            // This is an atomic optimistic lock: a concurrent update after the re-read is rejected with HTTP 409.
+            gateway.updatePage(pageId, mapper.writeValueAsString(payload));
+        } catch (ConfluenceApiException e) {
+            if (e.statusCode() == 409) {
+                throw new TemplateVersionConflictException();
+            }
+            throw e;
+        }
         JsonNode updated = readPage(pageId);
         verifyImportedContent(updated, title, storage);
         int updatedVersion = updated.path("version").path("number").asInt(0);
-        if (updatedVersion != currentVersion + 1) throw new IOException("Updated template version could not be verified");
+        if (updatedVersion != nextVersion) throw new IOException("Updated template version could not be verified");
         return mapper.writeValueAsString(mapper.createObjectNode()
                 .put("success", true).put("mode", "update")
                 .put("page_id", pageId).put("title", title)
                 .put("version", updatedVersion));
+    }
+
+    private static int requiredVersion(JsonNode page) throws IOException {
+        JsonNode version = page.path("version").path("number");
+        if (!version.isIntegralNumber() || !version.canConvertToInt() || version.intValue() < 1) {
+            throw new IOException("Confluence page has no valid current version");
+        }
+        return version.intValue();
     }
 
     private JsonNode readPage(String pageId) throws IOException, InterruptedException {

@@ -79,8 +79,53 @@ class TemplateFileServiceTest {
         assertFalse(M.readTree(gateway.lastUpdatePayload).has("ancestors"), "Update must preserve the existing page location");
     }
 
+    @Test void changedVersionDuringConfirmationCancelsUpdate() throws Exception {
+        FakeGateway gateway = templateGateway();
+        TemplateFileService service = serviceWithReplacementFile(gateway);
+
+        IOException error = assertThrows(IOException.class, () -> service.importTemplate("update", "replacement.json", null, "10",
+                request -> {
+                    ((ObjectNode) gateway.pages.get("10").path("version")).put("number", 5);
+                    return ConfirmationResult.of(ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"));
+                }));
+
+        assertInstanceOf(TemplateFileService.TemplateVersionConflictException.class, error);
+        assertTrue(error.getMessage().contains("Re-read the template and confirm the operation again"));
+        assertEquals(0, gateway.updateCalls);
+        assertEquals("Old title", gateway.pages.get("10").path("title").asText());
+    }
+
+    @Test void concurrentVersionConflictIsReportedWithRetryInstructions() throws Exception {
+        FakeGateway gateway = templateGateway();
+        gateway.conflictOnUpdate = true;
+        TemplateFileService service = serviceWithReplacementFile(gateway);
+
+        IOException error = assertThrows(IOException.class, () -> service.importTemplate("update", "replacement.json", null, "10",
+                request -> ConfirmationResult.of(ConfirmationOutcome.CONFIRMED, "accept", Map.of("decision", "confirm"))));
+
+        assertInstanceOf(TemplateFileService.TemplateVersionConflictException.class, error);
+        assertTrue(error.getMessage().contains("Re-read the template and confirm the operation again"));
+        assertEquals(1, gateway.updateCalls);
+        assertEquals("Old title", gateway.pages.get("10").path("title").asText());
+    }
+
+    private FakeGateway templateGateway() {
+        FakeGateway gateway = new FakeGateway();
+        gateway.addPage("900", "Templates", 1, null, "DOC", "");
+        gateway.addPage("10", "Old title", 4, "900", "DOC", "<p>Old</p>");
+        return gateway;
+    }
+
+    private TemplateFileService serviceWithReplacementFile(FakeGateway gateway) throws IOException {
+        Files.writeString(temp.resolve("replacement.json"), """
+                {"format":"confluence-template","version":1,"title":"New title","body":{"storage":"<p>New</p>"}}
+                """);
+        return new TemplateFileService(gateway, "900", temp.toString());
+    }
+
     private static final class FakeGateway implements ConfluenceGateway {
         final Map<String, ObjectNode> pages = new HashMap<>(); int nextId = 100; String lastUpdatePayload;
+        int updateCalls; boolean conflictOnUpdate;
         void addPage(String id, String title, int version, String parent, String space, String body) {
             ObjectNode p = M.createObjectNode(); p.put("id", id).put("type", "page").put("title", title);
             p.putObject("space").put("key", space); p.putObject("version").put("number", version);
@@ -93,7 +138,7 @@ class TemplateFileServiceTest {
             JsonNode in=M.readTree(payload); String id=String.valueOf(nextId++); ObjectNode p=(ObjectNode)in.deepCopy();
             p.put("id",id); p.putObject("version").put("number",1); pages.put(id,p); return M.writeValueAsString(p);
         }
-        @Override public String updatePage(String id,String payload) throws IOException { lastUpdatePayload=payload; JsonNode in=M.readTree(payload); ObjectNode old=pages.get(id); old.put("title",in.path("title").asText()); if(in.has("space")) old.set("space",in.path("space").deepCopy()); old.set("body",in.path("body").deepCopy()); old.set("version",in.path("version").deepCopy()); return M.writeValueAsString(old); }
+        @Override public String updatePage(String id,String payload) throws IOException { updateCalls++; lastUpdatePayload=payload; if(conflictOnUpdate) throw new org.example.ConfluenceApiException(409); JsonNode in=M.readTree(payload); ObjectNode old=pages.get(id); old.put("title",in.path("title").asText()); if(in.has("space")) old.set("space",in.path("space").deepCopy()); old.set("body",in.path("body").deepCopy()); old.set("version",in.path("version").deepCopy()); return M.writeValueAsString(old); }
         @Override public String deletePage(String p) { throw new UnsupportedOperationException(); }
         @Override public String listChildPages(String p,int s,int l) { return "{\"results\":[]}"; }
         @Override public String listAttachments(String p,int s,int l) { return "{\"results\":[]}"; }

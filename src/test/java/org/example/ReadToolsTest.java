@@ -5,6 +5,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 import org.example.service.TemplateService;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +67,44 @@ class ReadToolsTest {
 
         assertTrue(result.isError());
         assertTrue(text(result).contains("query"));
+    }
+
+    @Test
+    void searchFailureDoesNotReturnExceptionTextContainingUserDataOrSecrets() {
+        ConfluenceClient client = new ConfluenceClient() {
+            @Override public String searchPages(String query, String spaceKey) throws IOException {
+                throw new IOException("query=confidential-title Authorization=Bearer secret-value");
+            }
+        };
+
+        McpSchema.CallToolResult result = invoke(ConfluenceMcpServer.createSearchPagesTool(client),
+                "search_pages", Map.of("query", "confidential-title"));
+
+        assertTrue(result.isError());
+        assertFalse(text(result).contains("confidential-title"));
+        assertFalse(text(result).contains("secret-value"));
+        assertTrue(text(result).contains("IOException"));
+    }
+
+    @Test
+    void httpErrorDoesNotExposeResponseBodyOrCauseThroughMcp() {
+        String secretResponse = "private page body; query=restricted-search; Bearer very-secret-token";
+        ConfluenceClient client = new ConfluenceClient() {
+            @Override public String searchPages(String query, String spaceKey) throws IOException {
+                throw new ConfluenceApiException(500, secretResponse);
+            }
+        };
+
+        McpSchema.CallToolResult result = invoke(ConfluenceMcpServer.createSearchPagesTool(client),
+                "search_pages", Map.of("query", "restricted-search"));
+        String diagnostic = text(result);
+
+        assertTrue(result.isError());
+        assertTrue(diagnostic.contains("HTTP 500"));
+        assertTrue(diagnostic.contains("server error"));
+        assertFalse(diagnostic.contains("private page body"));
+        assertFalse(diagnostic.contains("restricted-search"));
+        assertFalse(diagnostic.contains("very-secret-token"));
     }
 
     // --- list_pages ---
