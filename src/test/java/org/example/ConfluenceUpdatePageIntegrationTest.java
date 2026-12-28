@@ -2,7 +2,6 @@ package org.example;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import org.example.config.ConfluenceConfig;
 import org.example.service.PageService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -16,8 +15,8 @@ class ConfluenceUpdatePageIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")
     void createsUpdatesReadsBackAndCleansPage() throws Exception {
-        ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
-        PageService service = new PageService(client);
+        IntegrationTestClient client = IntegrationTestClient.fromEnvironment();
+        PageService service = new PageService(client, IntegrationTestClient.templatesRootId());
         String suffix = Long.toString(System.currentTimeMillis());
         String title = "MCP update integration test " + suffix;
         String initialContent = "<p>Initial integration content " + suffix + "</p>";
@@ -25,11 +24,12 @@ class ConfluenceUpdatePageIntegrationTest {
         String pageId = null;
         boolean verified = false;
         try {
-            var created = service.createPage(requiredEnv("CONFLUENCE_TEST_PARENT_PAGE_ID"), title, initialContent, false);
+            var created = service.createPage(client.parentId, title, initialContent, false);
             assertTrue(created.created()); assertNotNull(created.id());
             pageId = created.id();
+            assertEquals(client.spaceKey, created.spaceKey());
             assertNotNull(created.version(), "Confluence should return the initial page version");
-            var updated = service.updatePage(pageId, null, updatedContent, false);
+            var updated = service.updatePage(pageId, created.version(), null, updatedContent, false);
             assertTrue(updated.updated()); assertEquals(pageId, updated.pageId());
             assertEquals(created.version() + 1, updated.version());
             JsonNode page = mapper.readTree(client.getPage(pageId));
@@ -52,13 +52,5 @@ class ConfluenceUpdatePageIntegrationTest {
         client.deletePage(pageId);
         try { client.getPage(pageId); fail("Expected successful test page to be deleted"); }
         catch (ConfluenceApiException e) { assertEquals(404, e.statusCode()); }
-    }
-
-    private static String requiredEnv(String name) {
-        String value = System.getenv(name);
-        if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Set " + name + " to run the integration test");
-        }
-        return value.trim();
     }
 }

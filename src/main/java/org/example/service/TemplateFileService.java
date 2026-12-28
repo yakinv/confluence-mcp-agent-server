@@ -4,6 +4,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceGateway;
+import org.example.ConfluenceJson;
+import org.example.config.TemplateRootId;
 import org.example.ConfluenceApiException;
 import org.example.confirmation.ConfirmationField;
 import org.example.confirmation.ConfirmationRequest;
@@ -60,14 +62,7 @@ public final class TemplateFileService {
      */
     private synchronized void ensureInitialized() throws IOException {
         if (filesRoot == null) {
-            String rootPageId = templatesRootPageIdSupplier.get();
-            if (rootPageId == null || rootPageId.isBlank()) {
-                throw new IllegalStateException("Environment variable is not set: CONFLUENCE_TEMPLATES_ROOT_ID");
-            }
-            if (rootPageId == null || !rootPageId.matches("\\d+")) {
-                throw new IllegalArgumentException("CONFLUENCE_TEMPLATES_ROOT_ID must contain digits only");
-            }
-            templatesRootPageId = rootPageId;
+            templatesRootPageId = TemplateRootId.require(templatesRootPageIdSupplier.get());
             String filesDirectory = filesDirectorySupplier.get();
             if (filesDirectory == null || filesDirectory.isBlank()) {
                 throw new IllegalStateException("Environment variable is not set: CONFLUENCE_TEMPLATE_FILES_DIR");
@@ -116,7 +111,7 @@ public final class TemplateFileService {
         if (!"create".equals(mode) && !"update".equals(mode)) {
             throw new IllegalArgumentException("mode must be 'create' or 'update'");
         }
-        JsonNode document = mapper.readTree(resolveReadPath(relativeFilePath).toFile());
+        JsonNode document = ConfluenceJson.readTemplate(resolveReadPath(relativeFilePath).toFile());
         validateDocument(document);
         String title = document.path("title").asText().trim();
         String storage = document.path("body").path("storage").asText();
@@ -130,7 +125,7 @@ public final class TemplateFileService {
             requireWithinTemplateTreeOrRoot(parent);
             String spaceKey = requiredText(parent.path("space"), "key");
             ObjectNode payload = pagePayload(title, storage, spaceKey, parentPageId);
-            JsonNode created = mapper.readTree(gateway.createPage(mapper.writeValueAsString(payload)));
+            JsonNode created = ConfluenceJson.read(gateway.createPage(mapper.writeValueAsString(payload)));
             String createdId = requiredText(created, "id");
             JsonNode verified = readPage(createdId);
             verifyImportedContent(verified, title, storage);
@@ -214,7 +209,7 @@ public final class TemplateFileService {
     }
 
     private JsonNode readPage(String pageId) throws IOException, InterruptedException {
-        JsonNode page = mapper.readTree(gateway.getPage(pageId));
+        JsonNode page = ConfluenceJson.read(gateway.getPage(pageId));
         if (page == null || !page.isObject() || !pageId.equals(page.path("id").asText())) {
             throw new IOException("Invalid Confluence page response for page " + pageId);
         }

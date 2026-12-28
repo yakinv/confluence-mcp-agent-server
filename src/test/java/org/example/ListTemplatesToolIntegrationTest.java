@@ -23,20 +23,13 @@ class ListTemplatesToolIntegrationTest {
     )
     void listsTemplatesByHierarchyThroughMcpHandler() throws Exception {
 
-        String rootPageId =
-                System.getenv("CONFLUENCE_TEST_TEMPLATES_ROOT_ID");
-
-        assertNotNull(rootPageId,
-                "CONFLUENCE_TEST_TEMPLATES_ROOT_ID must be configured");
-
-        assertFalse(rootPageId.isBlank(),
-                "CONFLUENCE_TEST_TEMPLATES_ROOT_ID must not be blank");
+        String rootPageId = IntegrationTestClient.templatesRootId();
 
         ConfluenceClient client = new ConfluenceClient();
         TemplateService templateService = new TemplateService(client);
 
         var specification =
-                ConfluenceMcpServer.createListTemplatesTool(
+                TemplateTools.createListTemplatesTool(
                         () -> rootPageId,
                         templateService::listTemplates
                 );

@@ -48,14 +48,14 @@ Depending on the requested operation, the server may return Confluence page cont
 - The token is read from the environment at first use, held **in memory** for the lifetime of the process, and sent as an `Authorization: Bearer …` header on each Confluence REST request.
 - The token is **not** written to disk, **not** logged, and **not** transmitted anywhere other than the configured Confluence instance.
 - Read-only tools (`get_page`, `list_pages`, `search_pages`, `list_page_versions`, `get_page_version`, `get_page_template`, `list_templates`, `get_page_tree`, `get_pages`, `get_outgoing_links`, and `export_template`) issue read-only Confluence REST calls; `export_template` additionally writes a local file (see Section 5).
-- Write tools (`create_page`, `create_page_from_template`, `update_page`, `import_template`) create or update Confluence pages. `update_page` and `import_template` (in `update` mode) require an explicit user confirmation through the MCP Elicitation mechanism before the write is performed.
+- Write tools (`create_page`, `create_page_from_template`, `update_page`, `import_template`) create or update Confluence pages. The agent obtains approval for ordinary edits in conversation. The server checks `expected_version` and excludes the template catalog root and its descendants from `update_page`.
 - The server does not expose a tool that permanently deletes or purges Confluence content.
 
 ## 5. Local storage
 
 The server writes to local disk **only** in one place:
 
-- `export_template` writes a JSON file containing the template's `format`, `version`, `title`, and `body.storage` into the directory specified by `CONFLUENCE_TEMPLATE_FILES_DIR`. The write is performed to a temporary file and then moved into place atomically.
+- `export_template` writes a JSON file containing the template's `format`, `version`, `title`, and `body.storage` into the directory specified by `CONFLUENCE_TEMPLATE_FILES_DIR`. The server writes a temporary file in the destination directory and requests an atomic move. If the file system does not support atomic moves, the server uses a regular move that replaces the destination file.
 
 There is no other local persistence: no database, no cache, no session store, and no temporary files outside the template export path. The token and all in-memory state are discarded when the process exits.
 
@@ -98,7 +98,7 @@ The following protections are present in the implementation:
 - The PAT is transmitted only as a `Bearer` header to the configured Confluence instance and is never logged or persisted.
 - Input validation is applied to tool arguments (for example, page IDs must be numeric; space keys must match a restricted character set).
 - Template file paths are confined to `CONFLUENCE_TEMPLATE_FILES_DIR`; absolute paths, path traversal, and symbolic links are rejected.
-- Write operations requiring confirmation (`update_page` and `import_template` in `update` mode) require explicit user confirmation via MCP Elicitation before execution.
+- Replacing a template via `import_template` in `update` mode requires explicit confirmation via MCP Elicitation. Ordinary `update_page` calls do not trigger Elicitation.
 - No secrets are committed to the repository; the token is supplied at runtime via the environment.
 
 This project does not implement, and this policy does not promise, encryption at rest, data anonymization, or automatic deletion, because none of these are part of the implementation.

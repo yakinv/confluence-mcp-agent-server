@@ -5,12 +5,17 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceGateway;
+import org.example.ConfluenceJson;
 
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.Set;
 
-/** Read-only recursive page-tree traversal. */
+/**
+ * Builds a metadata-only tree. The root uses {@link ConfluenceGateway#getPage(String)},
+ * which requests the storage body in the REST client. Descendants come from child
+ * listings. No page body is copied into the tree.
+ */
 public final class PageTreeService {
     private static final int PAGE_SIZE = 100;
     static final int MAX_NODES = 1_000;
@@ -20,11 +25,16 @@ public final class PageTreeService {
 
     public PageTreeService(ConfluenceGateway client) { this.client = client; }
 
+    /**
+     * Counts the root as one node and one REST request at depth zero. Reaching the
+     * requested depth alone does not set {@code truncated}. A short batch with
+     * {@code _links.next} still requires another request at the next offset.
+     */
     public String getTree(String rootPageId, int maxDepth) throws IOException, InterruptedException {
         if (rootPageId == null || !rootPageId.matches("\\d+"))
             throw new IllegalArgumentException("root_page_id must contain digits only");
         if (maxDepth < 0 || maxDepth > 20) throw new IllegalArgumentException("max_depth must be between 0 and 20");
-        JsonNode rootPage = mapper.readTree(client.getPage(rootPageId));
+        JsonNode rootPage = ConfluenceJson.read(client.getPage(rootPageId));
         Traversal traversal = new Traversal();
         traversal.requests = 1;
         ObjectNode result = mapper.createObjectNode();
@@ -51,8 +61,8 @@ public final class PageTreeService {
         if (parentId != null) node.put("parent_id", parentId); else node.putNull("parent_id");
         if (page.path("version").path("number").canConvertToInt()) node.put("version", page.path("version").path("number").intValue());
         node.put("depth", depth);
-        String webui = page.path("_links").path("webui").asText("");
-        if (!webui.isBlank()) node.put("url", client.absoluteConfluenceUrl(webui));
+        String url = PageUrls.optional(client, page, null);
+        if (url != null) node.put("url", url);
         ArrayNode children = node.putArray("children");
         if (depth < maxDepth) {
             if (traversal.requestLimitReached || traversal.requests >= MAX_REST_REQUESTS) {
@@ -68,9 +78,21 @@ public final class PageTreeService {
                     break;
                 }
                 traversal.requests++;
-                JsonNode response = mapper.readTree(client.listChildPages(id, start, PAGE_SIZE));
+                JsonNode response = ConfluenceJson.read(client.listChildPages(id, start, PAGE_SIZE));
                 JsonNode results = response.path("results");
-                if (!results.isArray() || results.isEmpty()) break;
+                if (!results.isArray()) throw new IOException("Expected child page results array");
+                checkPaginationField(response, "start", start);
+                checkPaginationField(response, "size", results.size());
+                JsonNode links = response.path("_links");
+                if (!links.isMissingNode() && !links.isNull() && !links.isObject()) {
+                    throw new IOException("Invalid child page links");
+                }
+                JsonNode next = links.path("next");
+                boolean hasNext = !next.isMissingNode() && !next.isNull();
+                if (hasNext && (!next.isString() || next.stringValue().isBlank() || results.isEmpty())) {
+                    throw new IOException("Invalid child page continuation");
+                }
+                if (results.isEmpty()) break;
                 for (JsonNode child : results) {
                     if (traversal.nodes >= MAX_NODES) {
                         traversal.nodeLimitReached = true;
@@ -83,10 +105,19 @@ public final class PageTreeService {
                 if (traversal.nodeLimitReached || traversal.requestLimitReached) break;
                 int size = results.size();
                 start += size;
-                if (size < PAGE_SIZE) break;
+                // Use next only as a signal. Keep requests on the configured child endpoint.
+                if (!hasNext && size < PAGE_SIZE) break;
             }
         }
         return node;
+    }
+
+    private static void checkPaginationField(JsonNode response, String name, int expected) throws IOException {
+        JsonNode value = response.path(name);
+        if (!value.isMissingNode() && (!value.isIntegralNumber() || !value.canConvertToInt()
+                || value.intValue() != expected)) {
+            throw new IOException("Inconsistent child page " + name);
+        }
     }
 
     private static final class Traversal {

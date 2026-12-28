@@ -19,10 +19,10 @@ class UpdatePageToolDiagnosticsTest {
 
     @Test
     void versionConflictReturnsDiagnosticJsonWithErrorFlag() throws Exception {
-        McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createUpdatePageTool(
-                new PageService(new FailingClient(new ConfluenceApiException(409))));
+        McpServerFeatures.SyncToolSpecification spec = PageWriteTools.createUpdatePageTool(
+                new PageService(new FailingClient(new ConfluenceApiException(409)), "900"));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", "123", "content", "<p>x</p>"));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", "123", "expected_version", 4, "content", "<p>x</p>"));
 
         assertTrue(result.isError());
         JsonNode diagnostic = MAPPER.readTree(((McpSchema.TextContent) result.content().get(0)).text());
@@ -34,10 +34,10 @@ class UpdatePageToolDiagnosticsTest {
 
     @Test
     void networkFailureOnPutReturnsUpdateOutcomeUnknownDiagnostic() throws Exception {
-        McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createUpdatePageTool(
-                new PageService(new FailingClient(new IOException("connection reset"))));
+        McpServerFeatures.SyncToolSpecification spec = PageWriteTools.createUpdatePageTool(
+                new PageService(new FailingClient(new IOException("connection reset")), "900"));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", "123", "content", "<p>x</p>"));
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", "123", "expected_version", 4, "content", "<p>x</p>"));
 
         assertTrue(result.isError());
         JsonNode diagnostic = MAPPER.readTree(((McpSchema.TextContent) result.content().get(0)).text());
@@ -47,11 +47,34 @@ class UpdatePageToolDiagnosticsTest {
     }
 
     @Test
-    void genericValidationFailureKeepsPlainErrorText() {
-        McpServerFeatures.SyncToolSpecification spec = ConfluenceMcpServer.createUpdatePageTool(
-                new PageService(new FailingClient(new IOException("unused"))));
+    void invalidPutResponseReportsRequestedPageAndDisallowsAutomaticRetry() {
+        var client = new TestConfluenceClient();
+        client.stubPage("123", """
+                {"id":"123","type":"page","ancestors":[],"title":"Title","space":{"key":"DEV"},"version":{"number":4}}
+                """);
+        client.stub("updatePage", """
+                {"id":"999","version":{"number":5},"title":"Unrelated page"}
+                """);
+        var spec = PageWriteTools.createUpdatePageTool(new PageService(client, "900"));
+        var result = invoke(spec, Map.of("page_id", "123", "expected_version", 4, "content", "body"));
 
-        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", "abc", "content", "<p>x</p>"));
+        assertTrue(result.isError());
+        String text = ((McpSchema.TextContent) result.content().get(0)).text();
+        JsonNode diagnostic = MAPPER.readTree(text);
+        assertEquals("UPDATE_RESPONSE_INVALID", diagnostic.path("error_code").asText());
+        assertEquals("123", diagnostic.path("page_id").asText());
+        assertFalse(diagnostic.path("retryable").asBoolean(true));
+        assertEquals("id", diagnostic.path("details").path("invalid_field").asText());
+        assertEquals(5, diagnostic.path("details").path("expected_new_version").asInt());
+        assertFalse(text.contains("Unrelated page"));
+    }
+
+    @Test
+    void genericValidationFailureKeepsPlainErrorText() {
+        McpServerFeatures.SyncToolSpecification spec = PageWriteTools.createUpdatePageTool(
+                new PageService(new FailingClient(new IOException("unused")), "900"));
+
+        McpSchema.CallToolResult result = invoke(spec, Map.of("page_id", "abc", "expected_version", 4, "content", "<p>x</p>"));
 
         assertTrue(result.isError());
         String text = ((McpSchema.TextContent) result.content().get(0)).text();
@@ -76,7 +99,7 @@ class UpdatePageToolDiagnosticsTest {
 
         @Override
         public String getPage(String pageId) throws IOException {
-            return "{\"id\":\"123\",\"title\":\"Existing title\",\"space\":{\"key\":\"DEV\"},\"version\":{\"number\":4}}";
+            return "{\"id\":\"123\",\"type\":\"page\",\"ancestors\":[],\"title\":\"Existing title\",\"space\":{\"key\":\"DEV\"},\"version\":{\"number\":4}}";
         }
 
         @Override

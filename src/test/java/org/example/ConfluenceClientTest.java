@@ -2,6 +2,8 @@ package org.example;
 
 import com.sun.net.httpserver.HttpServer;
 import org.example.config.ConfluenceConfig;
+import org.example.service.PageTreeService;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +16,7 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -59,6 +62,44 @@ class ConfluenceClientTest {
         if (server != null) {
             server.stop(0);
         }
+    }
+
+    @Test
+    void pageTreeRequestsStorageOnlyForRootAndOmitsAllBodiesFromResult() throws Exception {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        server.createContext("/rest/api/content/100", exchange -> {
+            var uri = exchange.getRequestURI();
+            requests.add(uri.toString());
+            String json = uri.getPath().endsWith("/child/page") ? """
+                    {"results":[{"id":"101","title":"Child","body":{"storage":{"value":"child text"}}}]}
+                    """ : """
+                    {"id":"100","title":"Root","ancestors":[{"id":"99"}],"body":{"storage":{"value":"root text"}}}
+                    """;
+            byte[] body = json.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var output = exchange.getResponseBody()) { output.write(body); }
+        });
+
+        String json = new PageTreeService(client()).getTree("100", 1);
+        assertEquals(2, requests.size());
+        assertTrue(requests.getFirst().startsWith("/rest/api/content/100?"));
+        assertTrue(requests.getFirst().contains("body.storage"));
+        assertTrue(requests.getLast().startsWith("/rest/api/content/100/child/page?"));
+        assertFalse(requests.getLast().contains("body.storage"));
+
+        var result = JsonMapper.builder().build().readTree(json);
+        var root = result.path("tree");
+        var child = root.path("children").path(0);
+        assertTrue(root.path("parent_id").isNull());
+        assertEquals("100", child.path("parent_id").asText());
+        assertEquals("101", child.path("id").asText());
+        assertFalse(root.has("body"));
+        assertFalse(child.has("body"));
+        assertFalse(json.contains("root text"));
+        assertFalse(json.contains("child text"));
+        assertEquals(2, result.path("rest_request_count").asInt());
+        assertEquals(2, result.path("node_count").asInt());
+        assertFalse(result.path("truncated").asBoolean());
     }
 
     @Test
@@ -212,7 +253,7 @@ class ConfluenceClientTest {
     @Test
     void listsTemplatesFromCatalogRootWithPagination() {
         assertThrows(ConfluenceApiException.class,
-                () -> client().listTemplates("98765", 25, 10));
+                () -> client().listTemplates(" 0098765 ", 25, 10));
 
         assertEquals(
                 "/rest/api/content/98765/child/page?start=25&limit=10&expand=space,version,_links",
@@ -238,6 +279,7 @@ class ConfluenceClientTest {
     void rejectsInvalidTemplateCatalogArgumentsBeforeHttpCall() {
         ConfluenceClient client = client();
         assertThrows(IllegalArgumentException.class, () -> client.listTemplates("abc", 0, 10));
+        assertThrows(IllegalArgumentException.class, () -> client.listTemplates("000", 0, 10));
         assertThrows(IllegalArgumentException.class, () -> client.listTemplates("123", -1, 10));
         assertThrows(IllegalArgumentException.class, () -> client.listTemplates("123", 0, 101));
         assertNull(lastPath.get());
@@ -333,7 +375,7 @@ class ConfluenceClientTest {
         responseBody.set("{\"results\":[]}");
         client().searchPages("deploy guide");
         String cql = java.net.URLDecoder.decode(lastPath.get().split("cql=")[1].split("&")[0], StandardCharsets.UTF_8);
-        assertEquals("text ~ \"deploy guide\" AND space = \"DOCS\"", cql);
+        assertEquals("type = page AND text ~ \"deploy guide\" AND space = \"DOCS\"", cql);
     }
 
     @Test
@@ -342,16 +384,25 @@ class ConfluenceClientTest {
         responseBody.set("{\"results\":[]}");
         client().searchPages("deploy guide", "HR");
         String cql = java.net.URLDecoder.decode(lastPath.get().split("cql=")[1].split("&")[0], StandardCharsets.UTF_8);
-        assertEquals("text ~ \"deploy guide\" AND space = \"HR\"", cql);
+        assertEquals("type = page AND text ~ \"deploy guide\" AND space = \"HR\"", cql);
     }
 
     @Test
-    void searchWildcardOmitsSpaceRestriction() throws Exception {
+    void searchWildcardKeepsPageFilterAndOmitsSpaceRestriction() throws Exception {
         responseStatus.set(200);
         responseBody.set("{\"results\":[]}");
         client().searchPages("deploy guide", "*");
         String cql = java.net.URLDecoder.decode(lastPath.get().split("cql=")[1].split("&")[0], StandardCharsets.UTF_8);
-        assertEquals("text ~ \"deploy guide\"", cql);
+        assertEquals("type = page AND text ~ \"deploy guide\"", cql);
+    }
+
+    @Test
+    void searchEscapesQuotedTextAndKeepsPageFilterForBlankSpace() throws Exception {
+        responseStatus.set(200);
+        responseBody.set("{\"results\":[]}");
+        client().searchPages("план \"A&B\" \\ архив", "  ");
+        String cql = java.net.URLDecoder.decode(lastPath.get().split("cql=")[1].split("&")[0], StandardCharsets.UTF_8);
+        assertEquals("type = page AND text ~ \"план \\\"A&B\\\" \\\\ архив\" AND space = \"DOCS\"", cql);
     }
 
     @Test
@@ -363,6 +414,20 @@ class ConfluenceClientTest {
     @Test
     void rejectsEmptySearchQuery() {
         assertThrows(IllegalArgumentException.class, () -> client().searchPages("  "));
+    }
+
+    @Test
+    void preservesEncodedComponentsWithOrWithoutContextPrefix() {
+        var client = new ConfluenceClient(new ConfluenceConfig(baseUrl + "/wiki", "test-token",
+                Duration.ofSeconds(2), Duration.ofSeconds(2), 10));
+        String path = "/pages/Hello%20World%2Ftitle?x=a%26pageId%3D1&pageId=2#A%23B";
+        for (String prefix : List.of("", "/wiki", baseUrl + "/wiki")) {
+            assertEquals(baseUrl + "/wiki" + path, client.absoluteConfluenceUrl(prefix + path));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> client.absoluteConfluenceUrl("/pages/x?pageId=1&%70ageId=2"));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.absoluteConfluenceUrl(baseUrl + "/other/pages/123"));
     }
 
     @Test

@@ -46,7 +46,7 @@ class TemplateFileToolsTest {
         TemplateFileService service = new TemplateFileService(client, "99", dir.toString());
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createExportTemplateTool(service), "export_template",
+                invoke(TemplateTools.createExportTemplateTool(service), "export_template",
                         Map.of("page_id", "10", "file_path", "out.json"));
 
         assertFalse(result.isError());
@@ -60,7 +60,7 @@ class TemplateFileToolsTest {
         TemplateFileService service = new TemplateFileService(client, "99", dir.toString());
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createExportTemplateTool(service), "export_template",
+                invoke(TemplateTools.createExportTemplateTool(service), "export_template",
                         Map.of("file_path", "out.json"));
 
         assertTrue(result.isError());
@@ -73,7 +73,7 @@ class TemplateFileToolsTest {
         TemplateFileService service = new TemplateFileService(client, "99", dir.toString());
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createExportTemplateTool(service), "export_template",
+                invoke(TemplateTools.createExportTemplateTool(service), "export_template",
                         Map.of("page_id", "10"));
 
         assertTrue(result.isError());
@@ -88,7 +88,7 @@ class TemplateFileToolsTest {
         TemplateFileService service = new TemplateFileService(client, "99", dir.toString());
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createImportTemplateTool(service, exchange -> declined()),
+                invoke(TemplateTools.createImportTemplateTool(service, exchange -> declined()),
                         "import_template", Map.of("mode", "create"));
 
         assertTrue(result.isError());
@@ -101,7 +101,7 @@ class TemplateFileToolsTest {
         TemplateFileService service = new TemplateFileService(client, "99", dir.toString());
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createImportTemplateTool(service, exchange -> declined()),
+                invoke(TemplateTools.createImportTemplateTool(service, exchange -> declined()),
                         "import_template", Map.of("file_path", "in.json"));
 
         assertTrue(result.isError());

@@ -5,6 +5,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceApiException;
 import org.example.ConfluenceGateway;
+import org.example.ConfluenceJson;
+import org.example.config.TemplateRootId;
 import org.example.model.CreateDocumentResult;
 
 import java.io.IOException;
@@ -16,7 +18,7 @@ public final class DocumentCreationService {
     private final String templatesRootPageId;
 
     public DocumentCreationService(ConfluenceGateway client) {
-        this(client, System.getenv("CONFLUENCE_TEMPLATES_ROOT_ID"), JsonMapper.builder().build());
+        this(client, TemplateRootId.configuredValue());
     }
 
     public DocumentCreationService(ConfluenceGateway client, String templatesRootPageId) {
@@ -26,8 +28,7 @@ public final class DocumentCreationService {
     DocumentCreationService(ConfluenceGateway client, String templatesRootPageId, JsonMapper mapper) {
         this.client = client;
         this.mapper = mapper;
-        this.templatesRootPageId = templatesRootPageId == null || templatesRootPageId.isBlank()
-                ? null : templatesRootPageId.trim();
+        this.templatesRootPageId = TemplateRootId.normalizeOrNull(templatesRootPageId);
     }
 
     public CreateDocumentResult createPageFromTemplate(
@@ -38,6 +39,11 @@ public final class DocumentCreationService {
             String content,
             boolean dryRun) throws IOException, InterruptedException {
         validateArguments(parentPageId, title, templatePageId, expectedTemplatePageVersion, content);
+        if (templatesRootPageId == null) {
+            return error("TEMPLATES_ROOT_UNAVAILABLE",
+                    "CONFLUENCE_TEMPLATES_ROOT_ID must be a positive numeric page ID.",
+                    false, title, null, templatePageId, null, null);
+        }
 
         TemplateLoad template = loadTemplate(title, templatePageId, expectedTemplatePageVersion);
         if (template.error() != null) {
@@ -125,11 +131,6 @@ public final class DocumentCreationService {
                             "actual_version", actualTemplateVersion)));
         }
 
-        if (templatesRootPageId == null || !templatesRootPageId.matches("\\d+")) {
-            return TemplateLoad.fail(error("TEMPLATES_ROOT_UNAVAILABLE",
-                    "CONFLUENCE_TEMPLATES_ROOT_ID must be configured to validate the selected template.",
-                    false, title, null, templatePageId, actualTemplateVersion, null));
-        }
         JsonNode ancestors = templatePage.path("ancestors");
         boolean insideTemplateTree = false;
         if (ancestors.isArray()) {
@@ -210,7 +211,7 @@ public final class DocumentCreationService {
             storage.put("representation", "storage");
             pagePayload.putArray("ancestors").addObject().put("id", parentId);
 
-            JsonNode created = mapper.readTree(client.createPage(mapper.writeValueAsString(pagePayload)));
+            JsonNode created = ConfluenceJson.read(client.createPage(mapper.writeValueAsString(pagePayload)));
             pageId = created.path("id").asText("");
             if (!pageId.matches("\\d+")) {
                 throw new IOException("Confluence created a page but returned no valid page ID");
@@ -222,8 +223,7 @@ public final class DocumentCreationService {
                                 "The page was created, but Confluence did not return its version"),
                         "extract_page_version"));
             }
-            String webui = created.path("_links").path("webui").asText("");
-            pageUrl = webui.isBlank() ? null : client.absoluteConfluenceUrl(webui);
+            pageUrl = PageUrls.optional(client, created, null);
         } catch (Exception e) {
             if (pageId != null && pageId.matches("\\d+")) {
                 return PageCreation.fail(partial(pageId, title, spaceKey, pageVersion, pageUrl, "PAGE_RESPONSE_PROCESSING_FAILED", e,
@@ -260,7 +260,7 @@ public final class DocumentCreationService {
 
     private JsonNode readPage(String pageId, String description) throws IOException, InterruptedException {
         try {
-            JsonNode page = mapper.readTree(client.getPage(pageId));
+            JsonNode page = ConfluenceJson.read(client.getPage(pageId));
             if (page == null || !page.isObject() || !page.path("id").asText("").equals(pageId)) {
                 throw new IOException("Confluence returned an invalid " + description + " page response");
             }

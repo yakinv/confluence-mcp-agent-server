@@ -1,6 +1,5 @@
 package org.example;
 
-import org.example.config.ConfluenceConfig;
 import org.example.service.PageService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -17,17 +16,17 @@ class ConfluenceCreatePageIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")
     void createsPageUnderExplicitParentAndReadsItBack() throws Exception {
-        ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
+        IntegrationTestClient client = IntegrationTestClient.fromEnvironment();
         PageService service = new PageService(client);
         String title = "MCP integration test " + System.currentTimeMillis();
         String content = "<p>Created by the Confluence MCP integration test.</p>";
         String pageId = null;
         boolean verified = false;
         try {
-            var created = service.createPage(requiredEnv("CONFLUENCE_TEST_PARENT_PAGE_ID"), title, content, false);
+            var created = service.createPage(client.parentId, title, content, false);
             assertTrue(created.created()); assertNotNull(created.id());
             pageId = created.id();
-            assertEquals(title, created.title()); assertFalse(created.spaceKey().isBlank());
+            assertEquals(title, created.title()); assertEquals(client.spaceKey, created.spaceKey());
             String pageJson = client.getPage(pageId);
             assertTrue(pageJson.contains(pageId));
             assertTrue(pageJson.contains("Created by the Confluence MCP integration test."));
@@ -46,13 +45,5 @@ class ConfluenceCreatePageIntegrationTest {
         client.deletePage(pageId);
         try { client.getPage(pageId); fail("Expected successful test page to be deleted"); }
         catch (ConfluenceApiException e) { assertEquals(404, e.statusCode()); }
-    }
-
-    private static String requiredEnv(String name) {
-        String value = System.getenv(name);
-        if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Set " + name + " to run the integration test");
-        }
-        return value.trim();
     }
 }

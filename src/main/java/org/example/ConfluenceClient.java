@@ -1,19 +1,19 @@
 package org.example;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 import org.example.config.ConfluenceConfig;
+import org.example.config.TemplateRootId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.URISyntaxException;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -22,7 +22,6 @@ import java.util.stream.Collectors;
 public class ConfluenceClient implements ConfluenceGateway {
 
     private static final Logger log = LoggerFactory.getLogger(ConfluenceClient.class);
-    private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     private final Supplier<ConfluenceConfig> configSupplier;
     private volatile ConfluenceConfig config;
@@ -129,53 +128,60 @@ public class ConfluenceClient implements ConfluenceGateway {
         }
         
         URI link = URI.create(webui);
-        
-        // Check for malformed URLs with duplicate pageId parameters in query only
-        String queryPart = link.getQuery();
-        if (queryPart != null && !queryPart.isEmpty()) {
-            if (hasDuplicatePageIds(queryPart)) {
-                throw new IllegalArgumentException("Invalid Confluence page link: malformed URL with duplicate 'pageId' parameters");
-            }
+        if (webui.startsWith("//") || link.isOpaque() || link.getRawUserInfo() != null) {
+            throw new IllegalArgumentException("Invalid Confluence page link");
         }
-        
-        if (link.isAbsolute()) {
-            URI base = URI.create(config.baseUrl());
-            if (!sameOrigin(base, link)) {
-                throw new IllegalArgumentException("Invalid Confluence page link: URL origin differs from CONFLUENCE_BASE_URL");
-            }
-            return link.toString();
+        if (hasDuplicatePageIds(link.getRawQuery())) {
+            throw new IllegalArgumentException("Invalid Confluence page link: duplicate 'pageId' parameters");
         }
         URI base = URI.create(config.baseUrl());
-        String basePath = base.getPath() == null ? "" : base.getPath().replaceAll("/+$", "");
-        // Extract just the path part without query parameters and fragment
-        String rawPath;
-        int queryIndex = webui.indexOf('?');
-        int fragmentIndex = webui.indexOf('#');
-        
-        // Find the earliest index of either query or fragment (or -1 if not found)
-        int endIndex = Math.min(
-            queryIndex >= 0 ? queryIndex : Integer.MAX_VALUE,
-            fragmentIndex >= 0 ? fragmentIndex : Integer.MAX_VALUE
-        );
-        
-        if (endIndex != Integer.MAX_VALUE) {
-            rawPath = webui.substring(0, endIndex);
-        } else {
-            rawPath = webui;
+        if (!link.isAbsolute()) {
+            // webui may include the context path. Keep all escaped components intact.
+            String path = link.getRawPath();
+            if (!path.startsWith("/")) path = "/" + path;
+            String context = base.getRawPath();
+            if (!path.equals(context) && !path.startsWith(context + "/")) path = context + path;
+            String query = link.getRawQuery() == null ? "" : "?" + link.getRawQuery();
+            String fragment = link.getRawFragment() == null ? "" : "#" + link.getRawFragment();
+            link = URI.create(base.getScheme() + "://" + base.getRawAuthority() + path + query + fragment);
         }
-        
-        String path = rawPath.startsWith("/") ? rawPath : "/" + rawPath;
-        if (!basePath.isEmpty() && !path.equals(basePath) && !path.startsWith(basePath + "/")) {
-            path = basePath + path;
+        if (internalConfluencePath(link) == null) {
+            throw new IllegalArgumentException("Invalid Confluence page link: outside configured Confluence");
         }
-        // If there's a query part, pass it through but ensure proper handling of malformed URLs
-        try {
-            String fragment = link.getFragment();
-            return new URI(base.getScheme(), null, base.getHost(), base.getPort(),
-                    path, queryPart, fragment).toString();
-        } catch (URISyntaxException e) {
-            throw new IllegalArgumentException("Invalid Confluence page link", e);
+        return link.toString();
+    }
+
+    @Override
+    public String internalConfluencePath(URI link) {
+        resolve();
+        URI base = URI.create(config.baseUrl());
+        if (link.isOpaque() || link.getRawUserInfo() != null || link.toString().startsWith("///")) {
+            return null;
         }
+        if (link.isAbsolute() || link.getRawAuthority() != null) {
+            // Network-path references (//host/path) inherit the configured scheme.
+            if (!sameOrigin(base, base.resolve(link))) return null;
+        }
+        String path = link.getRawPath();
+        if (path.startsWith("/")) {
+            String prefix = base.getRawPath() + "/";
+            if (!path.startsWith(prefix)) return null;
+            path = path.substring(prefix.length());
+        }
+        // Resolve dot segments within the application, never above its root.
+        // Only decode dots for this check: an encoded slash must not split a title.
+        var segments = new ArrayDeque<String>();
+        for (String segment : path.split("/")) {
+            String dots = segment.replace("%2e", ".").replace("%2E", ".");
+            if (dots.equals(".")) continue;
+            if (dots.equals("..")) {
+                if (segments.isEmpty()) return null;
+                segments.removeLast();
+            } else {
+                segments.addLast(segment);
+            }
+        }
+        return "/" + String.join("/", segments);
     }
 
     private static boolean sameOrigin(URI left, URI right) {
@@ -189,44 +195,17 @@ public class ConfluenceClient implements ConfluenceGateway {
         return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
-    /**
-     * Checks if the query parameters contain duplicate 'pageId' parameters.
-     * This method avoids false positives by properly parsing parameters rather than 
-     * just checking for multiple '?' characters in a string.
-     * 
-     * The key distinction is:
-     * - /pages/viewpage.action?param=hello?world  # Should be accepted (question mark in value)
-     * - /pages/viewpage.action?pageId=2326575&pageId=2326575  # Should be rejected (duplicate pageId keys)
-     */
-    private boolean hasDuplicatePageIds(String query) {
-        if (query == null || query.isEmpty()) {
-            return false;
-        }
-        
-        // Split the query into individual parameters
-        String[] params = query.split("&");
-        int pageIdCount = 0;
-        
-        for (String param : params) {
-            // Handle parameter with '=' sign in value (e.g., "param=value?with?question") 
-            // or without "=" sign like just "pageId"
-            
-            // If there is no '=', check if it's a standalone pageId parameter
-            if (!param.contains("=")) {
-                if ("pageId".equalsIgnoreCase(param.trim())) {
-                    pageIdCount++;
-                }
-            } else {
-                // Split by first '=' to separate key from value 
-                int equalsIndex = param.indexOf('=');
-                String key = param.substring(0, equalsIndex).trim();
-                if ("pageId".equalsIgnoreCase(key)) {
-                    pageIdCount++;
-                }
+    private static boolean hasDuplicatePageIds(String rawQuery) {
+        if (rawQuery == null) return false;
+        boolean found = false;
+        for (String param : rawQuery.split("&")) {
+            String name = URLDecoder.decode(param.split("=", 2)[0], StandardCharsets.UTF_8);
+            if ("pageId".equalsIgnoreCase(name.trim())) {
+                if (found) return true;
+                found = true;
             }
         }
-        
-        return pageIdCount > 1;
+        return false;
     }
 
     /** Lists pages in a space, with explicit pagination. */
@@ -254,8 +233,7 @@ public class ConfluenceClient implements ConfluenceGateway {
     /** Lists direct child pages of the configured template catalog root. */
     public String listTemplates(String catalogRootPageId, int start, int limit)
             throws IOException, InterruptedException {
-        resolve();
-        return listChildPages(catalogRootPageId, start, limit);
+        return listChildPages(TemplateRootId.require(catalogRootPageId), start, limit);
     }
 
     /**
@@ -313,23 +291,23 @@ public class ConfluenceClient implements ConfluenceGateway {
         return sendRequest("GET", uri, null);
     }
 
-    /** Searches in the configured documentation space by default. Use '*' for a global search. */
+    /** Searches only pages in the configured documentation space. */
     public String searchPages(String query) throws IOException, InterruptedException {
         resolve();
         return searchPages(query, null);
     }
 
-    /** Searches in an explicit space, the configured default (null), or globally ('*'). */
+    /**
+     * Applies {@code type = page} in CQL before limiting results. A null or blank
+     * space key selects the documentation space. {@code *} removes only the space filter.
+     */
     public String searchPages(String query, String spaceKey) throws IOException, InterruptedException {
         resolve();
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("Search query must not be empty");
         }
 
-        String escapedQuery = query
-                .replace("\\", "\\\\")
-                .replace("\"", "\\\"");
-        StringBuilder cql = new StringBuilder("text ~ \"").append(escapedQuery).append("\"");
+        StringBuilder cql = new StringBuilder("type = page AND text ~ \"").append(escapeCql(query)).append("\"");
         if (spaceKey == null || spaceKey.isBlank()) {
             cql.append(" AND space = \"").append(config.documentationSpaceKey()).append("\"");
         } else if (!"*".equals(spaceKey.trim())) {
@@ -369,12 +347,10 @@ public class ConfluenceClient implements ConfluenceGateway {
     }
 
     /**
-     * Resolves a batch of (title, space) references to pages in a single CQL query
-     * ({@code title in (...) AND space in (...) AND type = page}).
-     *
-     * <p>The query returns the cross product of the given titles and spaces; callers
-     * must match results back to their exact (title, space) pair and treat more than
-     * one match for a pair as ambiguous.
+     * Pairs each title with the space key at the same index. The CQL query joins
+     * exact {@code (title = ... AND space = ...)} predicates with {@code OR}
+     * and restricts the combined result to {@code type = page}.
+     * Multiple matches for a single pair are ambiguous.
      */
     @Override
     public String searchPagesByTitles(List<String> titles, List<String> spaceKeys) throws IOException, InterruptedException {

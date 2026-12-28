@@ -6,6 +6,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.ForkJoinPool;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -49,33 +50,33 @@ class ToolAnnotationsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         List<McpServerFeatures.SyncToolSpecification> readOnlyTools = List.of(
-                ConfluenceMcpServer.createSearchPagesTool(client),
-                ConfluenceMcpServer.createListPagesTool(client),
-                ConfluenceMcpServer.createGetPageTool(client),
-                ConfluenceMcpServer.createListPageVersionsTool(client),
-                ConfluenceMcpServer.createGetPageVersionTool(client),
-                ConfluenceMcpServer.createGetPageTemplateTool(client, null, () -> "100"),
-                ConfluenceMcpServer.createListTemplatesTool(() -> "100", null),
-                ConfluenceMcpServer.createGetPageTreeTool(client),
-                ConfluenceMcpServer.createGetOutgoingLinksTool(client),
-                ConfluenceMcpServer.createGetPagesTool(client));
+                PageReadTools.createSearchPagesTool(client),
+                PageReadTools.createListPagesTool(client),
+                PageReadTools.createGetPageTool(client),
+                PageReadTools.createListPageVersionsTool(client),
+                PageReadTools.createGetPageVersionTool(client),
+                TemplateTools.createGetPageTemplateTool(null, () -> "100"),
+                TemplateTools.createListTemplatesTool(() -> "100", null),
+                PageStructureTools.createGetPageTreeTool(client),
+                PageStructureTools.createGetOutgoingLinksTool(client),
+                PageStructureTools.createGetPagesTool(client, ForkJoinPool.commonPool()));
 
         readOnlyTools.forEach(ToolAnnotationsTest::assertReadOnly);
     }
 
     @Test
     void mutatingToolsDeclareMutatingAnnotations() {
-        assertMutating(ConfluenceMcpServer.createExportTemplateTool(null), true, true);
-        assertMutating(ConfluenceMcpServer.createImportTemplateTool(null, null), true, false);
-        assertMutating(ConfluenceMcpServer.createCreatePageTool(null), false, false);
-        assertMutating(ConfluenceMcpServer.createCreatePageFromTemplateTool(null), false, false);
-        assertMutating(ConfluenceMcpServer.createUpdatePageTool(null), true, false);
+        assertMutating(TemplateTools.createExportTemplateTool(null), true, true);
+        assertMutating(TemplateTools.createImportTemplateTool(null, null), true, false);
+        assertMutating(PageWriteTools.createCreatePageTool(null), false, false);
+        assertMutating(PageWriteTools.createCreatePageFromTemplateTool(null), false, false);
+        assertMutating(PageWriteTools.createUpdatePageTool(null), true, false);
     }
 
     @Test
     void annotationsArePresentInSerializedToolJson() throws Exception {
         McpSchema.Tool tool =
-                ConfluenceMcpServer.createSearchPagesTool(new TestConfluenceClient()).tool();
+                PageReadTools.createSearchPagesTool(new TestConfluenceClient()).tool();
 
         String json = JsonMapper.builder().build().writeValueAsString(tool);
 

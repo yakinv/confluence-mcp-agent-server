@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Test double for the MCP tool layer. Records every gateway call and returns
@@ -14,6 +15,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * Confluence or network access.
  */
 public final class TestConfluenceClient extends ConfluenceClient {
+
+    final AtomicInteger pageReads = new AtomicInteger();
 
     /** Call log: key is the gateway method, value is the arguments it received. */
     public final Map<String, Object> calls = new ConcurrentHashMap<>();
@@ -24,7 +27,11 @@ public final class TestConfluenceClient extends ConfluenceClient {
     private final Map<String, String> pages = new ConcurrentHashMap<>();
 
     public TestConfluenceClient() {
-        super(new ConfluenceConfig("http://localhost", "test-token",
+        this("http://localhost");
+    }
+
+    public TestConfluenceClient(String baseUrl) {
+        super(new ConfluenceConfig(baseUrl, "test-token",
                 Duration.ofSeconds(1), Duration.ofSeconds(1), 10));
     }
 
@@ -61,6 +68,7 @@ public final class TestConfluenceClient extends ConfluenceClient {
 
     @Override
     public String getPage(String pageId) {
+        pageReads.incrementAndGet();
         calls.put("getPage", pageId);
         String page = pages.get(pageId);
         if (page != null) {

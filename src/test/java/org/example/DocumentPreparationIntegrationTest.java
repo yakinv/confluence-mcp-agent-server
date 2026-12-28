@@ -2,7 +2,6 @@ package org.example;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import org.example.config.ConfluenceConfig;
 import org.example.service.PageService;
 import org.example.service.DocumentCreationService;
 import org.example.service.TemplateService;
@@ -25,11 +24,9 @@ class DocumentPreparationIntegrationTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "CONFLUENCE_INTEGRATION_TEST", matches = "true")
     void discoversTemplateCreatesOrdinaryPageUpdatesAndCleansItUp() throws Exception {
-        String spaceKey = requiredEnv("CONFLUENCE_TEST_SPACE_KEY");
-        String catalogRootId = requiredEnv("CONFLUENCE_TEST_TEMPLATES_ROOT_ID");
-        String parentPageId = requiredEnv("CONFLUENCE_TEST_PARENT_PAGE_ID");
+        String catalogRootId = IntegrationTestClient.templatesRootId();
 
-        ConfluenceClient client = new ConfluenceClient(ConfluenceConfig.fromEnvironment());
+        IntegrationTestClient client = IntegrationTestClient.fromEnvironment();
         TemplateService templateService = new TemplateService(client);
         JsonNode catalog = MAPPER.readTree(templateService.listTemplates(catalogRootId, 0, 100));
         JsonNode results = catalog.path("results");
@@ -54,7 +51,7 @@ class DocumentPreparationIntegrationTest {
         String templateInstructions = templatePage.path("body").path("storage").path("value").asText("");
         assertFalse(templateTitle.isBlank());
         assertFalse(templateInstructions.isBlank());
-        assertEquals(spaceKey, templatePage.path("space").path("key").asText());
+        assertEquals(client.spaceKey, templatePage.path("space").path("key").asText());
 
         String suffix = Long.toString(System.currentTimeMillis());
         String pageTitle = "MCP document preparation integration test " + suffix;
@@ -68,22 +65,22 @@ class DocumentPreparationIntegrationTest {
         boolean verified = false;
         try {
             DocumentCreationService creation = new DocumentCreationService(client, catalogRootId);
-            var created = creation.createPageFromTemplate(parentPageId, pageTitle, templateId, templateVersion, initialContent, false);
+            var created = creation.createPageFromTemplate(client.parentId, pageTitle, templateId, templateVersion, initialContent, false);
             assertTrue(created.success(), created.error_message());
             pageId = created.page_id();
             assertNotNull(pageId);
-            assertEquals(spaceKey, created.space_key());
+            assertEquals(client.spaceKey, created.space_key());
             assertNotNull(created.page_version());
 
             JsonNode createdPage = MAPPER.readTree(client.getPage(pageId));
             assertEquals(pageId, createdPage.path("id").asText());
             assertEquals(pageTitle, createdPage.path("title").asText());
-            assertEquals(spaceKey, createdPage.path("space").path("key").asText());
+            assertEquals(client.spaceKey, createdPage.path("space").path("key").asText());
             assertTrue(createdPage.path("body").path("storage").path("value").asText()
                     .contains("Prepared using template: " + escapeXml(templateTitle)));
 
-            PageService pageService = new PageService(client);
-            var updated = pageService.updatePage(pageId, null, updatedContent, false);
+            PageService pageService = new PageService(client, catalogRootId);
+            var updated = pageService.updatePage(pageId, created.page_version(), null, updatedContent, false);
             assertTrue(updated.updated());
             assertEquals(pageId, updated.pageId());
             assertEquals(created.page_version() + 1, updated.version());
@@ -109,13 +106,6 @@ class DocumentPreparationIntegrationTest {
         }
     }
 
-    private static String requiredEnv(String name) {
-        String value = System.getenv(name);
-        if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Set " + name + " to run this integration test");
-        }
-        return value.trim();
-    }
 
     private static String escapeXml(String value) {
         return value.replace("&", "&amp;")

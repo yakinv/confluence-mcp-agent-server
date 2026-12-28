@@ -1,6 +1,7 @@
 package org.example;
 
 import java.io.IOException;
+import java.net.URI;
 import java.util.List;
 
 public interface ConfluenceGateway {
@@ -26,7 +27,10 @@ public interface ConfluenceGateway {
     String createPage(String payload)
             throws IOException, InterruptedException;
 
-    /** Updates an existing Confluence page from a JSON payload. */
+    /**
+     * Sends the caller's versioned payload and returns the raw PUT response.
+     * The calling service checks the destination, version and response for its operation.
+     */
     String updatePage(String pageId, String jsonPayload)
             throws IOException, InterruptedException;
 
@@ -73,4 +77,17 @@ public interface ConfluenceGateway {
     }
 
     String absoluteConfluenceUrl(String url);
+
+    /**
+     * Classifies an HTML link without following it. Absolute URLs must match the
+     * configured scheme, host and effective port. Network paths inherit the scheme.
+     * Site-relative paths must include the configured context path. Resolve literal
+     * and percent-encoded dot segments within this context and omit trailing slashes.
+     *
+     * @return the normalized application-relative path with a leading slash, or
+     *         {@code null} for a foreign or rejected link
+     */
+    default String internalConfluencePath(URI link) {
+        throw new UnsupportedOperationException("Link classification is not supported by this gateway");
+    }
 }

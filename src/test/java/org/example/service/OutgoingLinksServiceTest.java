@@ -5,9 +5,10 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceGateway;
+import org.example.TestConfluenceClient;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -87,6 +88,130 @@ class OutgoingLinksServiceTest {
         JsonNode r = MAPPER.readTree(new OutgoingLinksService(g).getOutgoingLinks("100"));
         assertEquals(1, r.path("links").size());
         assertEquals("Real", r.path("links").get(0).path("target").path("title").asText());
+    }
+
+    @Test
+    void excludesForeignDeploymentsBeforeLookingUpEvenAnExistingLocalId() throws Exception {
+        FakeGateway g = new FakeGateway("https://wiki.example/wiki");
+        g.page("200", "Local", "SPC");
+        g.sourceBody("100", """
+                <a href="https://other.example/wiki/pages/viewpage.action?pageId=200"/>
+                <a href="//other.example/wiki/pages/200"/>
+                <a href="https://wiki.example.other.example/wiki/pages/200"/>
+                <a href="https://wiki.example@other.example/wiki/pages/200"/>
+                <a href="https://user@wiki.example/wiki/pages/200"/>
+                <a href="http://wiki.example/wiki/pages/200"/>
+                <a href="https://wiki.example:8443/wiki/pages/200"/>
+                <a href="https://wiki.example/wiki2/pages/200"/>
+                <a href="/elsewhere/pages/200"/>
+                <a href="/pages/200"/>
+                """);
+        JsonNode result = MAPPER.readTree(new OutgoingLinksService(g).getOutgoingLinks("100"));
+        assertEquals(0, result.path("links").size());
+        assertEquals(0, g.idBatchCalls);
+    }
+
+    @Test
+    void countsOnlyLocalLinksAcrossSupportedUrlForms() throws Exception {
+        FakeGateway g = new FakeGateway("https://wiki.example/wiki/");
+        g.page("200", "Local", "SPC");
+        g.sourceBody("100", """
+                <a href="https://WIKI.example:443/wiki/pages/viewpage.action?x=1&amp;pageId=200#intro"/>
+                <a href="//wiki.example/wiki/pages/200/Title"/>
+                <a href="/wiki/pages/200"/>
+                <a href="pages/viewpage.action?pageId=200&amp;x=1"/>
+                <a href="/wiki/spaces/SPC/pages/200/Title"/>
+                <a href="https://elsewhere.example/wiki/pages/200"/>
+                """);
+        JsonNode links = MAPPER.readTree(new OutgoingLinksService(g).getOutgoingLinks("100")).path("links");
+        assertEquals(1, links.size());
+        assertEquals("200", links.get(0).path("target").path("id").asText());
+        assertEquals(5, links.get(0).path("count").asInt());
+        assertEquals(1, g.idBatchCalls);
+    }
+
+    @Test
+    void normalizesLocalPathsBeforeResolvingAndCountingLinks() throws Exception {
+        FakeGateway g = new FakeGateway("https://wiki.example/wiki");
+        g.page("200", "Local", "SPC");
+        g.sourceBody("100", """
+                <a href="./pages/viewpage.action?pageId=200"/>
+                <a href="/wiki/pages/200/Title/"/>
+                <a href="https://wiki.example/wiki/archive/../pages/200/Title/#intro"/>
+                <a href="//wiki.example/wiki/spaces/SPC/./pages/200/Title/"/>
+                <a href="/wiki/pages/301/../200"/>
+                """);
+
+        JsonNode links = MAPPER.readTree(new OutgoingLinksService(g).getOutgoingLinks("100")).path("links");
+        assertEquals(1, links.size());
+        assertEquals("200", links.get(0).path("target").path("id").asText());
+        assertEquals(5, links.get(0).path("count").asInt());
+        assertEquals(1, g.idBatchCalls);
+    }
+
+    @Test
+    void rejectsRemovedIdsAndPathsEscapingTheApplication() throws Exception {
+        FakeGateway g = new FakeGateway("https://wiki.example/wiki");
+        g.sourceBody("100", """
+                <a href="/wiki/pages/200/.."/>
+                <a href="/wiki/pages/200/%2e%2E"/>
+                <a href="../pages/200"/>
+                <a href="/wiki/../wiki/pages/200"/>
+                <a href="/wiki/%2E./wiki/pages/200"/>
+                <a href="https://other.example/wiki/./pages/200"/>
+                <a href="//other.example/wiki/archive/../pages/200"/>
+                """);
+        JsonNode result = MAPPER.readTree(new OutgoingLinksService(g).getOutgoingLinks("100"));
+        assertEquals(0, result.path("links").size());
+        assertEquals(0, g.idBatchCalls);
+    }
+
+    @Test
+    void decodesQueryComponentsOnceAfterSplittingParameters() throws Exception {
+        FakeGateway g = new FakeGateway();
+        g.page("200", "Local", "SPC");
+        g.sourceBody("100", """
+                <a href="/pages/viewpage.action?%70ageId=%32%30%30"/>
+                <a href="/pages/viewpage.action?next=x%26pageId%3D999&amp;pageId=200"/>
+                <a href="/pages/viewpage.action?%2570ageId=200"/>
+                <a href="/pages/viewpage.action?next=x%26pageId%3D200"/>
+                """);
+        JsonNode links = MAPPER.readTree(new OutgoingLinksService(g).getOutgoingLinks("100")).path("links");
+        assertEquals(1, links.size());
+        assertEquals("200", links.get(0).path("target").path("id").asText());
+        assertEquals(2, links.get(0).path("count").asInt());
+    }
+
+    @Test
+    void rejectsEncodedDuplicatePageIdsEvenWithEqualOrMissingValues() throws Exception {
+        FakeGateway g = new FakeGateway();
+        g.sourceBody("100", """
+                <a href="/pages/viewpage.action?pageId=200&amp;%70ageId=201"/>
+                <a href="/pages/viewpage.action?%70ageId=200&amp;pageId=200"/>
+                <a href="/pages/viewpage.action?pageId=200&amp;page%49d"/>
+                <a href="/pages/viewpage.action?%70ageId=&amp;pageId=200"/>
+                """);
+        JsonNode result = MAPPER.readTree(new OutgoingLinksService(g).getOutgoingLinks("100"));
+        assertEquals(0, result.path("links").size());
+        assertEquals(0, g.idBatchCalls);
+    }
+
+    @Test
+    void ignoresMalformedLinksAndPageMarkersInQueryOrFragment() throws Exception {
+        FakeGateway g = new FakeGateway();
+        g.sourceBody("100", """
+                <a href="/redirect?next=/pages/viewpage.action?pageId=200"/>
+                <a href="#/pages/200"/>
+                <a href="mailto:test@example.org?subject=/pages/200"/>
+                <a href="https://bad host/pages/200"/>
+                <a href="///pages/200"/>
+                <a href="/pages/200abc"/>
+                <a href="/pages/viewpage.action?pageId=200x"/>
+                <a href="/pages/viewpage.action?pageId=200&amp;pageId=201"/>
+                """);
+        JsonNode result = MAPPER.readTree(new OutgoingLinksService(g).getOutgoingLinks("100"));
+        assertEquals(0, result.path("links").size());
+        assertEquals(0, g.idBatchCalls);
     }
 
     @Test
@@ -244,6 +369,21 @@ class OutgoingLinksServiceTest {
     }
 
     private static final class FakeGateway implements ConfluenceGateway {
+        private final TestConfluenceClient client;
+
+        FakeGateway() {
+            this("https://confluence.example");
+        }
+
+        FakeGateway(String baseUrl) {
+            client = new TestConfluenceClient(baseUrl);
+        }
+
+        @Override
+        public String internalConfluencePath(URI link) {
+            return client.internalConfluencePath(link);
+        }
+
         final Map<String, String> sourceBodies = new HashMap<>();
         final Map<String, ObjectNode> pagesById = new LinkedHashMap<>();
         final Map<String, List<ObjectNode>> pagesByTitleSpace = new LinkedHashMap<>();

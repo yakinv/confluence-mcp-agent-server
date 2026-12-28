@@ -5,6 +5,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 import org.example.ConfluenceGateway;
+import org.example.ConfluenceJson;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -15,6 +16,8 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -22,6 +25,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Read-only extraction of outgoing page links from a page's {@code body.storage}.
@@ -36,20 +40,20 @@ import java.util.Set;
  *   <li>{@code excerpt_include} — the Excerpt Include macro ({@code ac:name="excerpt-include"}).</li>
  * </ul>
  *
- * <p>External links, attachments ({@code ri:attachment}), anchors ({@code ri:anchor})
- * and other objects are excluded automatically because only {@code ri:page} references
- * and internal page URLs are matched.
+ * <p>Legacy links are checked against the configured Confluence origin and context
+ * by {@link ConfluenceGateway#internalConfluencePath(URI)} before extracting a page ID.
+ * A page URL embedded in a redirect parameter or fragment does not identify a target.
+ * Direct references to the source ID are skipped before counting.
  *
  * <p>Resolution is batched: all id-based references are resolved with a single
  * {@code id in (...) AND type = page} CQL query and all title-based references with a
- * single {@code title in (...) AND space in (...) AND type = page} query, so the number
- * of REST calls is independent of the number of links. The {@code type = page} filter
- * guarantees that only pages (not blog posts or other content) are resolved. Unavailable,
- * deleted, ambiguous or self-referencing targets are reported as unresolved rather than
- * guessed.
+ * single query with exact (title, space) pairs and {@code type = page}, so the number
+ * of search requests is at most two. Missing or ambiguous targets and title references
+ * resolving to the source page are reported as unresolved.
  */
 public final class OutgoingLinksService {
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final Pattern PAGE_PATH = Pattern.compile("/(?:spaces/[^/]+/)?pages/([0-9]+)(?:/[^/]*)?");
 
     /** Safety cap on the number of distinct links reported per page. */
     private static final int MAX_LINKS = 200;
@@ -64,12 +68,16 @@ public final class OutgoingLinksService {
         this.client = client;
     }
 
+    /**
+     * Counts mentions by relationship type and original reference in document order.
+     * Resolves the first 200 distinct entries and sets {@code truncated} if more exist.
+     */
     public String getOutgoingLinks(String pageId) throws IOException, InterruptedException {
         if (pageId == null || !pageId.matches("\\d+")) {
             throw new IllegalArgumentException("page_id must contain digits only");
         }
 
-        JsonNode source = MAPPER.readTree(client.getPage(pageId));
+        JsonNode source = ConfluenceJson.read(client.getPage(pageId));
         String body = source.path("body").path("storage").path("value").asText("");
         String sourceSpace = source.path("space").path("key").asText("");
 
@@ -121,7 +129,7 @@ public final class OutgoingLinksService {
         return MAPPER.writeValueAsString(result);
     }
 
-    /** Extracts outgoing page references in document order, skipping self links. */
+    /** Extracts references in document order, skipping explicit links to the source ID. */
     private List<LinkRef> extractLinks(String body, String sourceSpace, String selfId) {
         if (body == null || body.isBlank()) {
             return List.of();
@@ -213,7 +221,7 @@ public final class OutgoingLinksService {
     }
 
     /** Extracts a page id from a legacy internal {@code <a href>}, or {@code null} for external links. */
-    private static LinkRef linkFromAnchor(Element el, String selfId) {
+    private LinkRef linkFromAnchor(Element el, String selfId) {
         String href = el.getAttribute("href");
         if (href == null || href.isBlank()) {
             return null;
@@ -225,31 +233,35 @@ public final class OutgoingLinksService {
         return new LinkRef(TYPE_PAGE_LINK, id, null, null);
     }
 
-    private static String extractPageIdFromHref(String href) {
-        String marker = "viewpage.action?pageId=";
-        int idx = href.indexOf(marker);
-        if (idx >= 0) {
-            String digits = leadingDigits(href.substring(idx + marker.length()));
-            if (!digits.isEmpty()) {
-                return digits;
-            }
+    /** Match the normalized internal path before interpreting any query parameters. */
+    private String extractPageIdFromHref(String href) {
+        URI link;
+        try {
+            link = URI.create(href.strip());
+        } catch (IllegalArgumentException malformed) {
+            return null;
         }
-        int pagesIdx = href.indexOf("/pages/");
-        if (pagesIdx >= 0) {
-            String digits = leadingDigits(href.substring(pagesIdx + "/pages/".length()));
-            if (!digits.isEmpty()) {
-                return digits;
-            }
-        }
-        return null;
+        String path = client.internalConfluencePath(link);
+        if (path == null) return null;
+        var page = PAGE_PATH.matcher(path);
+        if (page.matches()) return page.group(1);
+        if (!"/pages/viewpage.action".equals(path) && !"/viewpage.action".equals(path)) return null;
+        return uniquePageId(link.getRawQuery());
     }
 
-    private static String leadingDigits(String s) {
-        int i = 0;
-        while (i < s.length() && Character.isDigit(s.charAt(i))) {
-            i++;
+    /** Split before decoding so encoded separators remain part of a single parameter. */
+    private static String uniquePageId(String rawQuery) {
+        if (rawQuery == null) return null;
+        String id = null;
+        for (String param : rawQuery.split("&")) {
+            int separator = param.indexOf('=');
+            String name = separator < 0 ? param : param.substring(0, separator);
+            if (!"pageId".equals(URLDecoder.decode(name, StandardCharsets.UTF_8))) continue;
+            if (id != null || separator < 0) return null;
+            id = URLDecoder.decode(param.substring(separator + 1), StandardCharsets.UTF_8);
+            if (!id.matches("[0-9]+")) return null;
         }
-        return s.substring(0, i);
+        return id;
     }
 
     /** Resolves all id-based references in a single CQL query. */
@@ -263,7 +275,7 @@ public final class OutgoingLinksService {
         if (ids.isEmpty()) {
             return Map.of();
         }
-        JsonNode search = MAPPER.readTree(client.searchPagesByIds(new ArrayList<>(ids)));
+        JsonNode search = ConfluenceJson.read(client.searchPagesByIds(new ArrayList<>(ids)));
         Map<String, JsonNode> byId = new LinkedHashMap<>();
         for (JsonNode page : search.path("results")) {
             String id = page.path("id").asText("");
@@ -293,7 +305,7 @@ public final class OutgoingLinksService {
         if (titles.isEmpty()) {
             return Map.of();
         }
-        JsonNode search = MAPPER.readTree(client.searchPagesByTitles(new ArrayList<>(titles), new ArrayList<>(spaces)));
+        JsonNode search = ConfluenceJson.read(client.searchPagesByTitles(new ArrayList<>(titles), new ArrayList<>(spaces)));
         Map<String, List<JsonNode>> byTitleSpace = new LinkedHashMap<>();
         for (JsonNode page : search.path("results")) {
             String title = page.path("title").asText("");
@@ -358,10 +370,8 @@ public final class OutgoingLinksService {
         node.put("id", page.path("id").asText(""));
         node.put("title", page.path("title").asText(""));
         node.put("space_key", page.path("space").path("key").asText(""));
-        String webui = page.path("_links").path("webui").asText("");
-        if (!webui.isBlank()) {
-            node.put("url", client.absoluteConfluenceUrl(webui));
-        }
+        String url = PageUrls.optional(client, page, null);
+        if (url != null) node.put("url", url);
         return node;
     }
 

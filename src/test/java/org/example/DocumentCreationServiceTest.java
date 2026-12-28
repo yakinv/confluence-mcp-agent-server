@@ -22,7 +22,7 @@ class DocumentCreationServiceTest {
         gateway.addPage("99", "Templates root", 1, null, "DOC");
         gateway.addPage("10", "Template", 3, "99", "DOC");
         gateway.addPage("20", "Target parent", 1, null, "DOC");
-        DocumentCreationService service = new DocumentCreationService(gateway, "99");
+        DocumentCreationService service = new DocumentCreationService(gateway, " 00099 ");
         CreateDocumentResult result = service.createPageFromTemplate("20", "New spec", "10", 3,
                 "<p>Prepared content</p>", false);
 
@@ -30,6 +30,15 @@ class DocumentCreationServiceTest {
         assertEquals("200", result.page_id());
         assertTrue(gateway.pages.containsKey("200"));
         assertEquals("20", gateway.pages.get("200").path("ancestors").path(0).path("id").asText());
+    }
+
+    @Test
+    void zeroRootFailsBeforeReadingTemplate() throws Exception {
+        var client = new TestConfluenceClient();
+        var result = new DocumentCreationService(client, "000")
+                .createPageFromTemplate("20", "Title", "10", 3, "body", false);
+        assertEquals("TEMPLATES_ROOT_UNAVAILABLE", result.error_code());
+        assertTrue(client.calls.isEmpty());
     }
 
     @Test

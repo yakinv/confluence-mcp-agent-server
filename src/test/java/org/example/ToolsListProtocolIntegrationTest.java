@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test;
 import java.io.File;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.Semaphore;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -61,7 +63,7 @@ class ToolsListProtocolIntegrationTest {
     };
 
     /**
-     * Step 2: serialize every registered tool with the production mapper and assert the
+     * Serialize every registered tool with the production mapper and assert the
      * four annotation hints are present as JSON booleans.
      */
     @Test
@@ -70,24 +72,9 @@ class ToolsListProtocolIntegrationTest {
         McpJsonMapper productionMapper = McpJsonDefaults.getMapper();
         JsonMapper reader = JsonMapper.builder().build();
 
-        List<McpServerFeatures.SyncToolSpecification> tools = List.of(
-                ConfluenceMcpServer.createSearchPagesTool(client),
-                ConfluenceMcpServer.createListPagesTool(client),
-                ConfluenceMcpServer.createGetPageTool(client),
-                ConfluenceMcpServer.createListPageVersionsTool(client),
-                ConfluenceMcpServer.createGetPageVersionTool(client),
-                ConfluenceMcpServer.createGetPageTemplateTool(client, null, () -> "100"),
-                ConfluenceMcpServer.createListTemplatesTool(() -> "100", null),
-                ConfluenceMcpServer.createExportTemplateTool(null),
-                ConfluenceMcpServer.createImportTemplateTool(null, null),
-                ConfluenceMcpServer.createCreatePageTool(null),
-                ConfluenceMcpServer.createCreatePageFromTemplateTool(null),
-                ConfluenceMcpServer.createUpdatePageTool(null),
-                ConfluenceMcpServer.createGetPageTreeTool(client),
-                ConfluenceMcpServer.createGetPagesTool(client),
-                ConfluenceMcpServer.createGetOutgoingLinksTool(client));
+        var tools = ToolRegistry.tools(client, new Semaphore(1), ForkJoinPool.commonPool());
 
-        assertEquals(EXPECTED_TOOLS.size(), tools.size(), "expected 15 registered tools");
+        assertEquals(EXPECTED_TOOLS, tools.stream().map(spec -> spec.tool().name()).toList());
 
         for (McpServerFeatures.SyncToolSpecification spec : tools) {
             String name = spec.tool().name();
@@ -105,7 +92,7 @@ class ToolsListProtocolIntegrationTest {
     }
 
     /**
-     * Step 3: start the real server (production fat JAR) and, through a genuine MCP
+     * Start the real server (production fat JAR) and, through a genuine MCP
      * client, verify the {@code tools/list} response carries all four boolean hints on
      * every one of the 15 tools.
      */
@@ -114,7 +101,7 @@ class ToolsListProtocolIntegrationTest {
         File fatJar = new File("target/confluence-mcp-agent-server-1.0-SNAPSHOT-jar-with-dependencies.jar");
         assertTrue(fatJar.isFile(),
                 "production fat JAR not found at " + fatJar.getAbsolutePath()
-                        + " — build it first with: mvn -Pintegration verify (package phase)");
+                        + " — build it first with: mvn package");
 
         String java = new File(System.getProperty("java.home"), "bin/java").getAbsolutePath();
         ServerParameters params = ServerParameters.builder(java)
@@ -131,15 +118,14 @@ class ToolsListProtocolIntegrationTest {
             McpSchema.ListToolsResult result = client.listTools();
             List<McpSchema.Tool> tools = result.tools();
 
-            assertEquals(EXPECTED_TOOLS.size(), tools.size(),
-                    "tools/list must return exactly 15 tools, got: " + tools.size());
+            assertEquals(EXPECTED_TOOLS, tools.stream().map(McpSchema.Tool::name).toList());
 
-            for (String expected : EXPECTED_TOOLS) {
-                McpSchema.Tool tool = tools.stream()
-                        .filter(t -> expected.equals(t.name()))
-                        .findFirst()
-                        .orElseThrow(() -> new AssertionError("tools/list is missing tool: " + expected));
-
+            for (McpSchema.Tool tool : tools) {
+                String expected = tool.name();
+                if ("get_page_tree".equals(expected)) {
+                    assertTrue(tool.description().contains("без содержимого страниц"));
+                    assertTrue(tool.description().contains("Для корня сервер запрашивает body.storage"));
+                }
                 McpSchema.ToolAnnotations a = tool.annotations();
                 assertNotNull(a, expected + ": annotations must be present in the protocol response");
                 assertNotNull(a.readOnlyHint(), expected + ": readOnlyHint must be a Boolean");

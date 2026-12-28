@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ForkJoinPool;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,6 +30,43 @@ class ReadToolsTest {
         return ((McpSchema.TextContent) result.content().get(0)).text();
     }
 
+    @Test
+    void singleAndBatchReadsRequireJsonObjects() {
+        var client = new TestConfluenceClient();
+        for (String response : List.of("", "   ", "null", "[]", "false", "42", "\"private\"")) {
+            client.stubPage("123", response);
+            assertTrue(invoke(PageReadTools.createGetPageTool(client),
+                    "get_page", Map.of("page_id", "123")).isError(), response);
+            assertTrue(invoke(PageStructureTools.createGetPagesTool(client, ForkJoinPool.commonPool()),
+                    "get_pages", Map.of("page_ids", List.of("123"))).isError(), response);
+        }
+    }
+
+    @Test
+    void singleAndBatchReadsRejectDuplicateFieldsWithoutExposingResponse() {
+        var client = new TestConfluenceClient();
+        client.stubPage("123", """
+                {"id":"123","version":{"number":4,"number":5},"title":"private title"}
+                """);
+        var single = invoke(PageReadTools.createGetPageTool(client), "get_page", Map.of("page_id", "123"));
+        var batch = invoke(PageStructureTools.createGetPagesTool(client, ForkJoinPool.commonPool()),
+                "get_pages", Map.of("page_ids", List.of("123")));
+        for (var result : List.of(single, batch)) {
+            assertTrue(result.isError());
+            assertFalse(text(result).contains("private title"));
+        }
+    }
+
+    @Test
+    void repeatedKeysInDifferentObjectsAreAllowed() {
+        var client = new TestConfluenceClient();
+        String response = "{\"results\":[{\"id\":\"123\"},{\"id\":\"456\"}]}";
+        client.stub("searchPages", response);
+        var result = invoke(PageReadTools.createSearchPagesTool(client), "search_pages", Map.of("query", "test"));
+        assertFalse(result.isError());
+        assertEquals(response, text(result));
+    }
+
     // --- search_pages ---
 
     @Test
@@ -37,7 +75,7 @@ class ReadToolsTest {
         client.stub("searchPages", "{\"results\":[]}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createSearchPagesTool(client), "search_pages",
+                invoke(PageReadTools.createSearchPagesTool(client), "search_pages",
                         Map.of("query", "roadmap", "space_key", "DEV"));
 
         assertFalse(result.isError());
@@ -51,7 +89,7 @@ class ReadToolsTest {
         client.stub("searchPages", "{\"results\":[]}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createSearchPagesTool(client), "search_pages",
+                invoke(PageReadTools.createSearchPagesTool(client), "search_pages",
                         Map.of("query", "roadmap"));
 
         assertFalse(result.isError());
@@ -63,7 +101,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createSearchPagesTool(client), "search_pages", Map.of());
+                invoke(PageReadTools.createSearchPagesTool(client), "search_pages", Map.of());
 
         assertTrue(result.isError());
         assertTrue(text(result).contains("query"));
@@ -77,7 +115,7 @@ class ReadToolsTest {
             }
         };
 
-        McpSchema.CallToolResult result = invoke(ConfluenceMcpServer.createSearchPagesTool(client),
+        McpSchema.CallToolResult result = invoke(PageReadTools.createSearchPagesTool(client),
                 "search_pages", Map.of("query", "confidential-title"));
 
         assertTrue(result.isError());
@@ -95,7 +133,7 @@ class ReadToolsTest {
             }
         };
 
-        McpSchema.CallToolResult result = invoke(ConfluenceMcpServer.createSearchPagesTool(client),
+        McpSchema.CallToolResult result = invoke(PageReadTools.createSearchPagesTool(client),
                 "search_pages", Map.of("query", "restricted-search"));
         String diagnostic = text(result);
 
@@ -115,7 +153,7 @@ class ReadToolsTest {
         client.stub("listPages", "{\"results\":[]}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createListPagesTool(client), "list_pages",
+                invoke(PageReadTools.createListPagesTool(client), "list_pages",
                         Map.of("space_key", "DEV", "start", 5, "limit", 10));
 
         assertFalse(result.isError());
@@ -128,7 +166,7 @@ class ReadToolsTest {
         client.stub("listPages", "{}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createListPagesTool(client), "list_pages",
+                invoke(PageReadTools.createListPagesTool(client), "list_pages",
                         Map.of("space_key", "DEV"));
 
         assertFalse(result.isError());
@@ -140,7 +178,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createListPagesTool(client), "list_pages", Map.of());
+                invoke(PageReadTools.createListPagesTool(client), "list_pages", Map.of());
 
         assertTrue(result.isError());
         assertTrue(text(result).contains("space_key"));
@@ -151,7 +189,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createListPagesTool(client), "list_pages",
+                invoke(PageReadTools.createListPagesTool(client), "list_pages",
                         Map.of("space_key", "DEV", "limit", "ten"));
 
         assertTrue(result.isError());
@@ -166,7 +204,7 @@ class ReadToolsTest {
         client.stub("getPage", "{\"id\":\"123\"}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPageTool(client), "get_page", Map.of("page_id", "123"));
+                invoke(PageReadTools.createGetPageTool(client), "get_page", Map.of("page_id", "123"));
 
         assertFalse(result.isError());
         assertEquals("123", client.calls.get("getPage"));
@@ -177,7 +215,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPageTool(client), "get_page", Map.of());
+                invoke(PageReadTools.createGetPageTool(client), "get_page", Map.of());
 
         assertTrue(result.isError());
         assertTrue(text(result).contains("page_id"));
@@ -191,7 +229,7 @@ class ReadToolsTest {
         client.stub("listPageVersions", "{\"results\":[]}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createListPageVersionsTool(client), "list_page_versions",
+                invoke(PageReadTools.createListPageVersionsTool(client), "list_page_versions",
                         Map.of("page_id", "123", "start", 2, "limit", 7));
 
         assertFalse(result.isError());
@@ -203,7 +241,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createListPageVersionsTool(client), "list_page_versions", Map.of());
+                invoke(PageReadTools.createListPageVersionsTool(client), "list_page_versions", Map.of());
 
         assertTrue(result.isError());
     }
@@ -216,7 +254,7 @@ class ReadToolsTest {
         client.stub("getPageVersion", "{\"id\":\"123\"}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPageVersionTool(client), "get_page_version",
+                invoke(PageReadTools.createGetPageVersionTool(client), "get_page_version",
                         Map.of("page_id", "123", "version", 4));
 
         assertFalse(result.isError());
@@ -228,7 +266,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPageVersionTool(client), "get_page_version",
+                invoke(PageReadTools.createGetPageVersionTool(client), "get_page_version",
                         Map.of("page_id", "123", "version", 0));
 
         assertTrue(result.isError());
@@ -243,11 +281,24 @@ class ReadToolsTest {
         client.stubPage("777", "{\"type\":\"page\",\"id\":\"777\",\"ancestors\":[{\"id\":\"100\"}]}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPageTemplateTool(client, new TemplateService(client), () -> "100"),
+                invoke(TemplateTools.createGetPageTemplateTool(new TemplateService(client), () -> "100"),
                         "get_page_template", Map.of("page_id", "777"));
 
         assertFalse(result.isError());
         assertEquals("777", client.calls.get("getPage"));
+        assertEquals(1, client.pageReads.get());
+        assertEquals("{\"type\":\"page\",\"id\":\"777\",\"ancestors\":[{\"id\":\"100\"}]}", text(result));
+    }
+
+    @Test
+    void getPageTemplateRejectsWrongIdentityOrType() {
+        var client = new TestConfluenceClient();
+        var tool = TemplateTools.createGetPageTemplateTool(new TemplateService(client), () -> "100");
+        for (String fields : List.of("\"type\":\"page\",\"id\":\"778\"", "\"type\":\"page\"",
+                "\"type\":\"blogpost\",\"id\":\"777\"")) {
+            client.stubPage("777", "{" + fields + ",\"ancestors\":[{\"id\":\"100\"}]}");
+            assertTrue(invoke(tool, "get_page_template", Map.of("page_id", "777")).isError());
+        }
     }
 
     @Test
@@ -256,7 +307,7 @@ class ReadToolsTest {
         client.stubPage("777", "{\"type\":\"page\",\"id\":\"777\",\"ancestors\":[{\"id\":\"999\"}]}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPageTemplateTool(client, new TemplateService(client), () -> "100"),
+                invoke(TemplateTools.createGetPageTemplateTool(new TemplateService(client), () -> "100"),
                         "get_page_template", Map.of("page_id", "777"));
 
         assertTrue(result.isError());
@@ -267,7 +318,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPageTemplateTool(client, new TemplateService(client), () -> "100"),
+                invoke(TemplateTools.createGetPageTemplateTool(new TemplateService(client), () -> "100"),
                         "get_page_template", Map.of());
 
         assertTrue(result.isError());
@@ -282,7 +333,7 @@ class ReadToolsTest {
         client.stub("listChildPages", "{\"results\":[]}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPageTreeTool(client), "get_page_tree",
+                invoke(PageStructureTools.createGetPageTreeTool(client), "get_page_tree",
                         Map.of("root_page_id", "100", "max_depth", 2));
 
         assertFalse(result.isError());
@@ -295,7 +346,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPageTreeTool(client), "get_page_tree", Map.of());
+                invoke(PageStructureTools.createGetPageTreeTool(client), "get_page_tree", Map.of());
 
         assertTrue(result.isError());
         assertTrue(text(result).contains("root_page_id"));
@@ -310,7 +361,7 @@ class ReadToolsTest {
                 + "\"body\":{\"storage\":{\"value\":\"<p>text</p>\"}}}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetOutgoingLinksTool(client), "get_outgoing_links",
+                invoke(PageStructureTools.createGetOutgoingLinksTool(client), "get_outgoing_links",
                         Map.of("page_id", "123"));
 
         assertFalse(result.isError());
@@ -323,7 +374,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetOutgoingLinksTool(client), "get_outgoing_links", Map.of());
+                invoke(PageStructureTools.createGetOutgoingLinksTool(client), "get_outgoing_links", Map.of());
 
         assertTrue(result.isError());
         assertTrue(text(result).contains("page_id"));
@@ -338,7 +389,7 @@ class ReadToolsTest {
         client.stubPage("2", "{\"id\":\"2\"}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPagesTool(client), "get_pages",
+                invoke(PageStructureTools.createGetPagesTool(client, ForkJoinPool.commonPool()), "get_pages",
                         Map.of("page_ids", List.of("1", "2")));
 
         assertFalse(result.isError());
@@ -351,7 +402,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPagesTool(client), "get_pages",
+                invoke(PageStructureTools.createGetPagesTool(client, ForkJoinPool.commonPool()), "get_pages",
                         Map.of("page_ids", List.of()));
 
         assertTrue(result.isError());
@@ -363,7 +414,7 @@ class ReadToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createGetPagesTool(client), "get_pages",
+                invoke(PageStructureTools.createGetPagesTool(client, ForkJoinPool.commonPool()), "get_pages",
                         Map.of("page_ids", List.of("abc")));
 
         assertTrue(result.isError());

@@ -6,6 +6,7 @@ import org.example.ConfluenceGateway;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -133,7 +134,44 @@ class PageTreeServiceTest {
         assertThrows(IllegalArgumentException.class, () -> new PageTreeService(new FakeGateway()).getTree("abc", 1));
     }
 
-    private static final class FakeGateway implements ConfluenceGateway {
+    @Test
+    void continuesShortBatchUsingActualCountAndOriginalEndpoint() throws Exception {
+        var gateway = new FakeGateway() {
+            @Override public String listChildPages(String parent, int start, int limit) {
+                assertEquals("1", parent);
+                assertEquals(100, limit);
+                return switch (start) {
+                    case 0 -> """
+                            {"results":[{"id":"2"}],"limit":1,"_links":{"next":"https://other.example/next"}}
+                            """;
+                    case 1 -> """
+                            {"results":[{"id":"3"}],"limit":1}
+                            """;
+                    default -> throw new AssertionError(start);
+                };
+            }
+        };
+        JsonNode result = MAPPER.readTree(new PageTreeService(gateway).getTree("1", 1));
+        assertEquals("3", result.at("/tree/children/1/id").asText());
+        assertEquals(3, result.path("rest_request_count").asInt());
+        assertFalse(result.path("truncated").asBoolean());
+    }
+
+    @Test
+    void rejectsMalformedChildListingsInsteadOfReportingCompleteTree() {
+        for (String json : List.of("{}", "{\"results\":null}", "{\"results\":{}}",
+                "{\"results\":[],\"_links\":{\"next\":\"/next\"}}",
+                "{\"results\":[],\"size\":1}", "{\"results\":[],\"start\":1}",
+                "{\"results\":[],\"_links\":[]}",
+                "{\"results\":[{\"id\":\"2\"}],\"_links\":{\"next\":42}}")) {
+            var gateway = new FakeGateway() {
+                @Override public String listChildPages(String parent, int start, int limit) { return json; }
+            };
+            assertThrows(IOException.class, () -> new PageTreeService(gateway).getTree("1", 1), json);
+        }
+    }
+
+    private static class FakeGateway implements ConfluenceGateway {
         int childCalls;
         int pageReads;
         @Override public String getPage(String id) {

@@ -15,7 +15,7 @@ class ListTemplatesToolTest {
 
     @Test
     void registersToolWithCorrectNameAndSchema() {
-        var specification = ConfluenceMcpServer.createListTemplatesTool(
+        var specification = TemplateTools.createListTemplatesTool(
                 () -> "2129921",
                 (rootId, start, limit) -> "{}"
         );
@@ -72,8 +72,8 @@ class ListTemplatesToolTest {
                 }
                 """;
 
-        var specification = ConfluenceMcpServer.createListTemplatesTool(
-                () -> "  2129921  ",
+        var specification = TemplateTools.createListTemplatesTool(
+                () -> "  002129921  ",
                 (rootId, start, limit) -> {
                     receivedRootId.set(rootId);
                     receivedStart.set(start);
@@ -110,7 +110,7 @@ class ListTemplatesToolTest {
         AtomicInteger receivedStart = new AtomicInteger(-1);
         AtomicInteger receivedLimit = new AtomicInteger(-1);
 
-        var specification = ConfluenceMcpServer.createListTemplatesTool(
+        var specification = TemplateTools.createListTemplatesTool(
                 () -> "2129921",
                 (rootId, start, limit) -> {
                     receivedStart.set(start);
@@ -134,7 +134,7 @@ class ListTemplatesToolTest {
 
     @Test
     void handlerReturnsErrorWhenRootIdIsMissing() {
-        var specification = ConfluenceMcpServer.createListTemplatesTool(
+        var specification = TemplateTools.createListTemplatesTool(
                 () -> null,
                 (rootId, start, limit) -> {
                     fail("TemplateLister must not be called");

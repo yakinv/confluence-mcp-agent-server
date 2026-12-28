@@ -1,6 +1,8 @@
 package org.example;
 
 import org.example.service.DocumentCreationService;
+import org.example.service.PageService;
+import org.example.service.TemplateService;
 import org.example.service.TemplateFileService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +55,22 @@ class LazyConfigurationTest {
         service.exportTemplate("10", "out.json");
 
         assertTrue(Files.exists(dir.resolve("out.json")));
+    }
+
+    @Test
+    void invalidRootBlocksDependentOperationsWithoutHttpOrFileCreation(@TempDir Path temp) {
+        var client = new TestConfluenceClient();
+        var catalog = new TemplateService(client);
+        var pages = new PageService(client, "000");
+        var dir = temp.resolve("templates");
+        var files = new TemplateFileService(client, "000", dir.toString());
+
+        assertThrows(IllegalArgumentException.class, () -> catalog.listTemplates("000", 0, 25));
+        assertThrows(IllegalArgumentException.class, () -> catalog.isTemplatePage("123", "000"));
+        assertThrows(IllegalArgumentException.class, () -> pages.updatePage("123", 1, null, "body", false));
+        assertThrows(IllegalArgumentException.class, () -> files.exportTemplate("123", "out.json"));
+        assertTrue(client.calls.isEmpty());
+        assertFalse(Files.exists(dir));
     }
 
     @Test

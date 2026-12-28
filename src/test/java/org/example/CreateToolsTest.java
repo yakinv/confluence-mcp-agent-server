@@ -35,7 +35,7 @@ class CreateToolsTest {
         client.stubPage("555001", "{\"type\":\"page\",\"id\":\"555001\",\"space\":{\"key\":\"DEV\"}}");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createCreatePageTool(new PageService(client)),
+                invoke(PageWriteTools.createCreatePageTool(new PageService(client)),
                         "create_page",
                         Map.of("title", "Draft", "content", "<p>Body</p>",
                                 "parent_page_id", "555001", "dry_run", true));
@@ -50,7 +50,7 @@ class CreateToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createCreatePageTool(new PageService(client)),
+                invoke(PageWriteTools.createCreatePageTool(new PageService(client)),
                         "create_page",
                         Map.of("content", "<p>Body</p>", "parent_page_id", "555001"));
 
@@ -63,7 +63,7 @@ class CreateToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createCreatePageTool(new PageService(client)),
+                invoke(PageWriteTools.createCreatePageTool(new PageService(client)),
                         "create_page",
                         Map.of("title", "Draft", "parent_page_id", "555001"));
 
@@ -76,7 +76,7 @@ class CreateToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createCreatePageTool(new PageService(client)),
+                invoke(PageWriteTools.createCreatePageTool(new PageService(client)),
                         "create_page",
                         Map.of("title", "Draft", "content", "<p>Body</p>"));
 
@@ -89,13 +89,13 @@ class CreateToolsTest {
         TestConfluenceClient client = new TestConfluenceClient();
 
         McpSchema.CallToolResult withParent =
-                invoke(ConfluenceMcpServer.createCreatePageTool(new PageService(client)),
+                invoke(PageWriteTools.createCreatePageTool(new PageService(client)),
                         "create_page",
                         Map.of("title", "Draft", "content", "<p>Body</p>",
                                 "parent_page_id", "555001", "parent_id", "9"));
 
         McpSchema.CallToolResult withSpace =
-                invoke(ConfluenceMcpServer.createCreatePageTool(new PageService(client)),
+                invoke(PageWriteTools.createCreatePageTool(new PageService(client)),
                         "create_page",
                         Map.of("title", "Draft", "content", "<p>Body</p>",
                                 "parent_page_id", "555001", "space_key", "DEV"));
@@ -114,7 +114,7 @@ class CreateToolsTest {
         DocumentCreationService service = new DocumentCreationService(client, "99");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createCreatePageFromTemplateTool(service), "create_page_from_template",
+                invoke(PageWriteTools.createCreatePageFromTemplateTool(service), "create_page_from_template",
                         Map.of("parent_page_id", "20", "title", "New spec", "template_page_id", "10",
                                 "template_page_version", 3, "content", "<p>Content</p>", "dry_run", true));
 
@@ -129,7 +129,7 @@ class CreateToolsTest {
         DocumentCreationService service = new DocumentCreationService(client, "99");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createCreatePageFromTemplateTool(service), "create_page_from_template",
+                invoke(PageWriteTools.createCreatePageFromTemplateTool(service), "create_page_from_template",
                         Map.of("parent_page_id", "20", "template_page_id", "10",
                                 "template_page_version", 3, "content", "<p>Content</p>"));
 
@@ -143,7 +143,7 @@ class CreateToolsTest {
         DocumentCreationService service = new DocumentCreationService(client, "99");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createCreatePageFromTemplateTool(service), "create_page_from_template",
+                invoke(PageWriteTools.createCreatePageFromTemplateTool(service), "create_page_from_template",
                         Map.of("parent_page_id", "20", "title", "New spec",
                                 "template_page_version", 3, "content", "<p>Content</p>"));
 
@@ -157,7 +157,7 @@ class CreateToolsTest {
         DocumentCreationService service = new DocumentCreationService(client, "99");
 
         McpSchema.CallToolResult result =
-                invoke(ConfluenceMcpServer.createCreatePageFromTemplateTool(service), "create_page_from_template",
+                invoke(PageWriteTools.createCreatePageFromTemplateTool(service), "create_page_from_template",
                         Map.of("parent_page_id", "20", "title", "New spec",
                                 "template_page_id", "10", "template_page_version", 3));
 
@@ -171,12 +171,12 @@ class CreateToolsTest {
         DocumentCreationService service = new DocumentCreationService(client, "99");
 
         McpSchema.CallToolResult withParent =
-                invoke(ConfluenceMcpServer.createCreatePageFromTemplateTool(service), "create_page_from_template",
+                invoke(PageWriteTools.createCreatePageFromTemplateTool(service), "create_page_from_template",
                         Map.of("parent_page_id", "20", "title", "New spec", "template_page_id", "10",
                                 "template_page_version", 3, "content", "<p>Content</p>", "parent_id", "9"));
 
         McpSchema.CallToolResult withSpace =
-                invoke(ConfluenceMcpServer.createCreatePageFromTemplateTool(service), "create_page_from_template",
+                invoke(PageWriteTools.createCreatePageFromTemplateTool(service), "create_page_from_template",
                         Map.of("parent_page_id", "20", "title", "New spec", "template_page_id", "10",
                                 "template_page_version", 3, "content", "<p>Content</p>", "space_key", "DEV"));
 

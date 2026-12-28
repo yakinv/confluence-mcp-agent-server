@@ -46,6 +46,8 @@ class TemplateServiceTest {
     @Test void recognizesPagesByTemplateRootAncestor() throws Exception {
         TemplateService service = new TemplateService(client);
         assertTrue(service.isTemplatePage("101", "900"));
+        assertTrue(service.isTemplatePage("101", " 00900 "));
+        assertFalse(service.isTemplatePage("900", " 00900 "));
         assertFalse(service.isTemplatePage("101", "901"));
     }
 }

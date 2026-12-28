@@ -24,7 +24,7 @@ class TemplateFileServiceTest {
     @Test void exportsOnlyTemplateTitleAndStorageBody() throws Exception {
         FakeGateway gateway = new FakeGateway();
         gateway.addPage("10", "Example template", 2, "900", "DOC", "<p>Template body</p>");
-        TemplateFileService service = new TemplateFileService(gateway, "900", temp.toString());
+        TemplateFileService service = new TemplateFileService(gateway, " 00900 ", temp.toString());
         service.exportTemplate("10", "examples/example.json");
         JsonNode file = M.readTree(temp.resolve("examples/example.json").toFile());
         assertEquals("confluence-template", file.path("format").asText());
@@ -41,13 +41,25 @@ class TemplateFileServiceTest {
         assertThrows(IOException.class, () -> service.exportTemplate("10", temp.resolve("absolute.json").toString()));
     }
 
+    @Test void duplicateTemplateFieldsFailBeforeConfirmationOrWrite() throws Exception {
+        FakeGateway gateway = new FakeGateway();
+        gateway.addPage("10", "Old", 2, "900", "DOC", "original");
+        Files.writeString(temp.resolve("ambiguous.json"), """
+                {"format":"confluence-template","version":1,"title":"Imported","body":{"storage":"one","storage":"two"}}
+                """);
+        var service = new TemplateFileService(gateway, "900", temp.toString());
+        assertThrows(IOException.class, () -> service.importTemplate("update", "ambiguous.json", null, "10",
+                request -> fail("Must not ask to confirm ambiguous data")));
+        assertEquals(0, gateway.updateCalls);
+    }
+
     @Test void createsTemplateUnderRequestedParent() throws Exception {
         FakeGateway gateway = new FakeGateway();
         gateway.addPage("900", "Templates", 1, null, "DOC", "");
         Files.writeString(temp.resolve("new.json"), """
                 {"format":"confluence-template","version":1,"title":"Imported","body":{"storage":"<p>Imported</p>"}}
                 """);
-        TemplateFileService service = new TemplateFileService(gateway, "900", temp.toString());
+        TemplateFileService service = new TemplateFileService(gateway, " 00900 ", temp.toString());
         JsonNode result = M.readTree(service.importTemplate("create", "new.json", "900", null, null));
         assertTrue(result.path("success").asBoolean());
         JsonNode created = gateway.pages.get(result.path("page_id").asText());
@@ -62,7 +74,7 @@ class TemplateFileServiceTest {
         Files.writeString(temp.resolve("replacement.json"), """
                 {"format":"confluence-template","version":1,"title":"New title","body":{"storage":"<p>New</p>"}}
                 """);
-        TemplateFileService service = new TemplateFileService(gateway, "900", temp.toString());
+        TemplateFileService service = new TemplateFileService(gateway, " 00900 ", temp.toString());
         var declined = service.importTemplate("update", "replacement.json", null, "10",
                 request -> ConfirmationResult.of(ConfirmationOutcome.DECLINED_BY_USER));
         assertFalse(M.readTree(declined).path("success").asBoolean());
